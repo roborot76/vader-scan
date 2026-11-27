@@ -1,0 +1,18 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_:
+
+BO_ 200 ENGINE_DEMO: 8 Vector__XXX
+ SG_ Counter : 7|8@0+ (1,0) [0|255] "" Vector__XXX
+ SG_ EngineSpeed : 23|16@0+ (0.25,0) [0|16383] "rpm" Vector__XXX
+
+BO_ 416 BRAKE_DEMO: 8 Vector__XXX
+ SG_ BrakeSwitch : 0|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ BrakePressure : 39|16@0+ (1,0) [0|65535] "kPa" Vector__XXX
+
+BO_ 688 GEAR_DEMO: 8 Vector__XXX
+ SG_ GearAscii : 7|8@0+ (1,0) [0|255] "" Vector__XXX

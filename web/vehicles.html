@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vader-scan · Vehicles</title>
+<style>
+  :root { --bg:#111317; --card:#1b1e24; --line:#2c313a; --text:#e6e8eb; --dim:#8a919c;
+          --red:#e5484d; --amber:#f5a524; --green:#30a46c; --blue:#3e8ed0; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:10px 18px; border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:19px; letter-spacing:.5px; }
+  nav a { color:var(--dim); text-decoration:none; padding:4px 10px; border-radius:6px; }
+  nav a.on { color:var(--text); background:#262a32; }
+  main { display:grid; grid-template-columns:320px 1fr; gap:14px; padding:14px 18px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  h2 { margin:0 0 8px; font-size:13px; color:var(--dim); text-transform:uppercase; letter-spacing:.6px; font-weight:600; }
+  input, textarea { background:#262a32; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+  button { background:#262a32; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--blue); }
+  a { color:#8cc4f0; }
+  .veh { padding:8px; border-radius:6px; cursor:pointer; border:1px solid transparent; }
+  .veh:hover { border-color:var(--line); } .veh.on { background:#262a32; border-color:var(--blue); }
+  .dim { color:var(--dim); } .mono { font-family:Consolas, monospace; }
+  .badge { font-size:12px; padding:0 6px; border-radius:4px; background:#4a1d1f; color:#ffb4b6; margin-left:6px; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { padding:4px 6px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { color:var(--dim); font-weight:500; font-size:12px; }
+  .num { text-align:right; font-family:Consolas, monospace; }
+  .tag { font-size:11px; padding:1px 5px; border-radius:3px; margin-right:2px; }
+  .stored { background:#4a1d1f; color:#ffb4b6; } .pending { background:#4a3a12; color:#ffd78a; }
+  .permanent { background:#2b2f6b; color:#c4c8ff; }
+  .fail { color:#ffb4b6; font-weight:600; }
+  #flag { display:none; border-color:var(--red); background:#2a1416; margin-bottom:12px; }
+  #flag.show { display:block; }
+  .stack > section + section { margin-top:12px; }
+  .scroll { overflow:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>VADER-SCAN</h1>
+  <nav><a href="/">OBD</a><a href="/can">CAN</a><a href="/vehicles" class="on">Vehicles</a></nav>
+  <span id="status" class="dim"></span>
+</header>
+<main>
+  <section>
+    <h2>Vehicles</h2>
+    <input id="search" placeholder="search name or VIN" style="width:100%;margin-bottom:8px">
+    <div id="list" class="dim">Loading…</div>
+  </section>
+  <div class="stack" id="detail">
+    <section><div class="dim">Pick a vehicle. Vehicles appear here after Connect on the OBD page.</div></section>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let vehicles = [], current = null;
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+async function get(p) { const r = await fetch(p); const j = await r.json(); if (j.error) throw new Error(j.error); return j; }
+async function post(p, b) { const r = await fetch(p, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(b || {}) });
+  const j = await r.json(); if (j.error) throw new Error(j.error); return j; }
+const day = id => `${id.slice(0,4)}-${id.slice(4,6)}-${id.slice(6,8)} ${id.slice(9,11)}:${id.slice(11,13)}`;
+
+async function loadList() {
+  const j = await get("/api/vehicles");
+  vehicles = j.vehicles;
+  $("status").textContent = j.open ? `visit open: ${j.open.name || j.open.vin}` : "";
+  drawList();
+  const want = decodeURIComponent(location.hash.slice(1));
+  if (want && !current) openVehicle(want);
+}
+function drawList() {
+  const f = $("search").value.trim().toUpperCase();
+  const rows = vehicles.filter(v => !f || (v.name + " " + v.vin).toUpperCase().includes(f));
+  $("list").innerHTML = rows.map(v => `<div class="veh ${current === v.vin ? "on" : ""}" data-vin="${esc(v.vin)}">
+      <div>${esc(v.name || "(no name yet)")}${v.open_codes ? `<span class="badge">${v.open_codes} code(s)</span>` : ""}</div>
+      <div class="dim mono" style="font-size:12px">${esc(v.vin)}</div>
+      <div class="dim" style="font-size:12px">${v.visits} visit(s) · last ${esc((v.last_seen || "").replace("T", " "))}</div></div>`).join("")
+    || `<div class="dim">${vehicles.length ? "Nothing matches." : "No vehicles yet."}</div>`;
+}
+$("search").oninput = drawList;
+$("list").onclick = e => { const el = e.target.closest(".veh"); if (el) openVehicle(el.dataset.vin); };
+
+async function openVehicle(vin) {
+  current = vin; location.hash = encodeURIComponent(vin); drawList();
+  let d; try { d = await get("/api/vehicle?vin=" + encodeURIComponent(vin)); }
+  catch (e) { $("detail").innerHTML = `<section class="fail">${esc(e.message)}</section>`; return; }
+  const v = d.vehicle, last = d.visits[d.visits.length - 1];
+  // flag: only when the latest visit left something open
+  const issues = [];
+  if (last) {
+    if (last.codes) issues.push(`${last.codes} engine code(s)`);
+    if (last.mode06_fails) issues.push(`${last.mode06_fails} Mode 06 test(s) out of limit`);
+    if (last.module_codes) issues.push(`${last.module_codes} module code(s)`);
+  }
+  const cal = Object.entries(v.calibration_ids || {}).map(([e, ids]) => `ECU ${esc(e)} ${esc((v.ecu_names || {})[e] || "")} <span class="dim mono">${esc(ids.join(", "))}</span>`).join("<br>");
+  const mods = Object.entries(v.modules || {}).map(([k, m]) => {
+    const info = Object.entries(m).filter(([a]) => !["first_seen", "last_seen"].includes(a)).map(([a, b]) => `${esc(a)}: ${esc(b)}`).join(" · ");
+    return `<tr><td class="mono">${esc(k)}</td><td>${info || "<span class='dim'>codes read</span>"}</td><td class="dim">${esc((m.last_seen || "").replace("T", " "))}</td></tr>`;
+  }).join("");
+  let html = `<section id="flag" class="${issues.length ? "show" : ""}"><b style="color:#ffb4b6">Last visit left open:</b> ${issues.join(" · ")}</section>
+  <section>
+    <h2>Vehicle</h2>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <input id="vName" value="${esc(v.name)}" placeholder="name, e.g. Mike's F-150 2019" style="width:300px">
+      <span class="mono">${esc(v.vin)}</span>
+      <span class="dim">first seen ${esc((v.first_seen || "").replace("T", " "))}</span>
+    </div>
+    <textarea id="vNotes" rows="2" style="width:100%;margin-top:8px" placeholder="notes about this vehicle (owner, history, parts)">${esc(v.notes || "")}</textarea>
+    <div style="margin-top:8px">${esc(v.protocol || "")}<br>${cal}</div>
+    ${mods ? `<h2 style="margin-top:12px">Modules seen</h2><table><tr><th>Request>Answer</th><th>Identification</th><th>Last read</th></tr>${mods}</table>` : ""}
+  </section>`;
+
+  html += `<section><h2>Visits</h2><div class="scroll"><table><tr><th>Date</th><th class="num">Engine codes</th><th>Cleared</th>
+    <th class="num">Mode 06 fails</th><th class="num">Module codes</th><th>Notes</th><th>Recordings</th><th></th></tr>` +
+    d.visits.slice().reverse().map(x => `<tr><td>${day(x.id)}${d.open_visit === x.id ? " <span class='dim'>(open)</span>" : ""}</td>
+      <td class="num">${x.codes_read ? x.codes : "-"}</td><td>${x.cleared ? "yes" : ""}</td>
+      <td class="num ${x.mode06_fails ? "fail" : ""}">${x.mode06_read ? x.mode06_fails : "-"}</td>
+      <td class="num">${x.module_codes || ""}</td><td>${esc(x.notes).slice(0, 120)}</td>
+      <td>${x.recordings.map(r => r.startsWith("logs/") ? `<span class="dim">${esc(r)}</span>` : `<a href="/can#${encodeURIComponent(r)}">${esc(r)}</a>`).join("<br>")}</td>
+      <td><a href="/report?vin=${encodeURIComponent(v.vin)}&id=${x.id}" target="_blank">report</a></td></tr>`).join("") + `</table></div></section>`;
+
+  const ct = d.code_timeline;
+  if (ct.rows.length) {
+    html += `<section><h2>Engine codes across visits</h2><div class="scroll"><table><tr><th>Code</th><th>Description</th>${ct.visits.map(id => `<th>${day(id)}</th>`).join("")}</tr>` +
+      ct.rows.map(r => `<tr><td class="mono">${r.code}</td><td>${esc(r.text)}</td>${ct.visits.map(id => `<td>${(r.cells[id] || []).map(k => `<span class="tag ${k}">${k}</span>`).join("") || "<span class='dim'>-</span>"}</td>`).join("")}</tr>`).join("") +
+      `</table></div><div class="dim" style="margin-top:6px">A dash means the code was not there when codes were read on that visit.</div></section>`;
+  }
+  const mt = d.mode06_timeline;
+  if (mt.rows.length) {
+    html += `<section><h2>Mode 06 tests across visits</h2><div class="scroll"><table><tr><th>Monitor / test</th><th class="num">Min</th><th class="num">Max</th><th>Unit</th>${mt.visits.map(id => `<th class="num">${day(id)}</th>`).join("")}</tr>` +
+      mt.rows.map(r => `<tr><td>${esc(r.test)}</td><td class="num">${r.min}</td><td class="num">${r.max}</td><td class="dim">${esc(r.unit)}</td>${mt.visits.map(id => { const c = r.cells[id];
+        return `<td class="num ${c && !c.pass ? "fail" : ""}">${c ? c.value : "-"}</td>`; }).join("")}</tr>`).join("") + `</table></div></section>`;
+  }
+  const md = d.module_timeline;
+  if (md.rows.length) {
+    html += `<section><h2>Module codes across visits</h2><div class="scroll"><table><tr><th>Module</th><th>Code</th>${md.visits.map(id => `<th>${day(id)}</th>`).join("")}</tr>` +
+      md.rows.map(r => `<tr><td class="mono">${esc(r.module)}</td><td class="mono">${r.code}</td>${md.visits.map(id => `<td class="mono">${r.cells[id] ? "status " + r.cells[id] : "<span class='dim'>-</span>"}</td>`).join("")}</tr>`).join("") +
+      `</table></div></section>`;
+  }
+  $("detail").innerHTML = html;
+  $("vName").onchange = async () => { await post("/api/vehicle/update", { vin: v.vin, name: $("vName").value }); loadList(); };
+  $("vNotes").onchange = () => post("/api/vehicle/update", { vin: v.vin, notes: $("vNotes").value });
+}
+loadList();
+</script>
+</body>
+</html>

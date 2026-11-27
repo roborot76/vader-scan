@@ -1,0 +1,6 @@
+# data stays on the laptop / data drive, not in the code safe
+recordings/
+logs/
+vehicles/
+__pycache__/
+*.pyc
