@@ -189,6 +189,7 @@ $("btnConnect").onclick = async () => {
     const r = await api("/api/connect");
     $("status").textContent = (r.demo ? "DEMO - " : "") + r.protocol + " — " + r.ecus.length + " ECU(s)";
     let rows = `<tr><th>VIN</th><td class="code">${esc(r.vin || "not reported")}</td></tr>
+                <tr><th>Vehicle</th><td>${esc(r.vehicle || "-")} <span class="dim">(from the VIN)</span></td></tr>
                 <tr><th>Protocol</th><td>${esc(r.protocol)}</td></tr>`;
     for (const ecu of r.ecus) {
       const name = (r.ecu_names || {})[ecu] || "";

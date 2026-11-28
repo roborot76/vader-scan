@@ -111,6 +111,8 @@ class Garage:
         v.setdefault("first_seen", _now_iso())
         v["last_seen"] = _now_iso()
         v["protocol"] = info.get("protocol", v.get("protocol", ""))
+        if info.get("vehicle"):
+            v["vehicle"] = info["vehicle"]              # model year + maker, decoded from the VIN
         if info.get("calibration_ids"):
             v["calibration_ids"] = info["calibration_ids"]
         if info.get("ecu_names"):
@@ -215,7 +217,8 @@ class Garage:
             visits = self._visits(n)
             last = visits[-1] if visits else {}
             codes = _code_set(last)
-            rows.append({"vin": v["vin"], "name": v.get("name", ""), "visits": len(visits),
+            rows.append({"vin": v["vin"], "name": v.get("name", ""), "vehicle": v.get("vehicle") or _vin_text(v["vin"]),
+                         "visits": len(visits),
                          "last_seen": v.get("last_seen", ""), "open_codes": len(codes)})
         rows.sort(key=lambda r: r["last_seen"], reverse=True)
         return rows
@@ -225,6 +228,7 @@ class Garage:
         if v is None:
             raise ValueError(f"Unknown vehicle {vin}")
         visits = self._visits(vin)
+        v.setdefault("vehicle", _vin_text(vin))
         return {"vehicle": v, "visits": [_visit_brief(x) for x in visits],
                 "code_timeline": _code_timeline(visits), "mode06_timeline": _m06_timeline(visits),
                 "module_timeline": _module_timeline(visits),
@@ -260,6 +264,7 @@ class Garage:
 <h2>Vehicle</h2><table>
 <tr><th style="width:160px">Name</th><td>{e(veh.get('name') or '-')}</td></tr>
 <tr><th>VIN</th><td class="mono">{e(vin)}</td></tr>
+<tr><th>Vehicle (from VIN)</th><td>{e(veh.get('vehicle') or _vin_text(vin) or '-')}</td></tr>
 <tr><th>Protocol</th><td>{e(v.get('protocol', ''))}</td></tr>"""]
         for ecu, ids in (v.get("calibration_ids") or {}).items():
             nm = (v.get("ecu_names") or {}).get(ecu, "")
@@ -336,6 +341,14 @@ class Garage:
 
 
 # ---------- history helpers ----------
+def _vin_text(vin):
+    try:
+        import vin as vinmod
+        return vinmod.describe(vin)
+    except Exception:
+        return ""
+
+
 def _code_set(visit):
     out = set()
     codes = (visit.get("codes") or {}).get("data") or {}

@@ -29,6 +29,7 @@ import dbc as dbcmod
 import dtc_codes
 import uds_tools
 import vehicles
+import vin as vinmod
 import pids as pidtable
 from obd import ObdError, ObdLink
 import kline
@@ -142,6 +143,7 @@ class Scanner:
                                         for e, p in self.live_pids.items()}
             result["demo"] = self.demo
             result["interface"] = self.link.kind
+            result["vehicle"] = vinmod.describe(result.get("vin"))
             result["visit"] = self.garage.open_visit(result)
             if self.active:
                 vid = result["visit"]["id"] if result["visit"] else None

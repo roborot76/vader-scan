@@ -74,9 +74,10 @@ async function loadList() {
 }
 function drawList() {
   const f = $("search").value.trim().toUpperCase();
-  const rows = vehicles.filter(v => !f || (v.name + " " + v.vin).toUpperCase().includes(f));
+  const rows = vehicles.filter(v => !f || (v.name + " " + v.vin + " " + (v.vehicle || "")).toUpperCase().includes(f));
   $("list").innerHTML = rows.map(v => `<div class="veh ${current === v.vin ? "on" : ""}" data-vin="${esc(v.vin)}">
       <div>${esc(v.name || "(no name yet)")}${v.open_codes ? `<span class="badge">${v.open_codes} code(s)</span>` : ""}</div>
+      <div class="dim" style="font-size:12px">${esc(v.vehicle || "")}</div>
       <div class="dim mono" style="font-size:12px">${esc(v.vin)}</div>
       <div class="dim" style="font-size:12px">${v.visits} visit(s) · last ${esc((v.last_seen || "").replace("T", " "))}</div></div>`).join("")
     || `<div class="dim">${vehicles.length ? "Nothing matches." : "No vehicles yet."}</div>`;
@@ -106,6 +107,7 @@ async function openVehicle(vin) {
     <h2>Vehicle</h2>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <input id="vName" value="${esc(v.name)}" placeholder="name, e.g. Mike's F-150 2019" style="width:300px">
+      <span>${esc(v.vehicle || "")}</span>
       <span class="mono">${esc(v.vin)}</span>
       <span class="dim">first seen ${esc((v.first_seen || "").replace("T", " "))}</span>
     </div>
