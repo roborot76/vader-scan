@@ -212,9 +212,9 @@ class ObdLink:
         return {self.ecu_name(e): (a[:1] == b"\x44") for e, a in answers.items()}
 
     # ---------- single PID ----------
-    def read_pid(self, pid, mode=0x01, frame=0, only=None):
+    def read_pid(self, pid, mode=0x01, frame=0, only=None, expect=None):
         req = [mode, pid] + ([frame] if mode == 0x02 else [])
-        expect = {only} if only else set(self.ecus)
+        expect = {only} if only else (set(expect) if expect else set(self.ecus))
         answers = self.request(req, expect=expect)
         skip = 3 if mode == 0x02 else 2
         out = {}

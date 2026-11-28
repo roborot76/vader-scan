@@ -145,8 +145,8 @@ class Scanner:
                         continue
                     data = self.link.read_pid(pid, mode=0x02, only=ecu).get(ecu)
                     if data:
-                        n, v, u = pidtable.decode(pid, data)
-                        rows.append({"pid": f"{pid:02X}", "name": n, "value": v, "unit": u})
+                        for sub, n, val, u in pidtable.decode_rows(pid, data):
+                            rows.append({"pid": sub, "name": n, "value": val, "unit": u})
                 frames[name] = {"cause": ObdLink.decode_dtc(cause[0], cause[1]), "values": rows}
             self.garage.record("freeze", frames)
             return frames
@@ -174,26 +174,30 @@ class Scanner:
         self.log_stop()
 
     def _live_loop(self):
+        """Ask each PID ONCE (functional request) and take every module's answer.
+        With 4 modules answering the same PIDs this is about 4x faster than
+        asking each module in turn."""
+        by_pid = {}
+        for ecu, plist in self.live_pids.items():
+            for pid in plist:
+                by_pid.setdefault(pid, set()).add(ecu)
         while self.live_on:
             t_start = time.time()
             with self.lock:
-                for ecu, plist in self.live_pids.items():
-                    for pid in plist:
-                        if not self.live_on:
-                            break
-                        data = self.link.read_pid(pid, only=ecu).get(ecu)
-                        if data is None:
-                            continue
-                        name, value, unit = pidtable.decode(pid, data)
-                        key = f"{self.link.ecu_name(ecu)}/{pid:02X}"
-                        stamp = time.time()
-                        self.latest[key] = {"ecu": self.link.ecu_name(ecu), "pid": f"{pid:02X}",
-                                            "name": name, "value": value, "unit": unit,
-                                            "t": stamp}
-                        if self.log_writer:
-                            self.log_writer.writerow([
-                                datetime.fromtimestamp(stamp).isoformat(timespec="milliseconds"),
-                                self.link.ecu_name(ecu), f"{pid:02X}", name, value, unit])
+                for pid in sorted(by_pid):
+                    if not self.live_on:
+                        break
+                    answers = self.link.read_pid(pid, expect=by_pid[pid])
+                    stamp = time.time()
+                    for ecu, data in answers.items():
+                        en = self.link.ecu_name(ecu)
+                        for sub, name, value, unit in pidtable.decode_rows(pid, data):
+                            self.latest[f"{en}/{sub}"] = {"ecu": en, "pid": sub, "name": name,
+                                                          "value": value, "unit": unit, "t": stamp}
+                            if self.log_writer:
+                                self.log_writer.writerow([
+                                    datetime.fromtimestamp(stamp).isoformat(timespec="milliseconds"),
+                                    en, sub, name, value, unit])
             if self.log_file:
                 self.log_file.flush()
             self.sweep_ms = int((time.time() - t_start) * 1000)
