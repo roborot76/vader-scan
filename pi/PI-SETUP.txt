@@ -39,6 +39,15 @@ VADER BOX - Raspberry Pi 4 setup
      sudo nmcli connection modify Hotspot connection.autoconnect yes
    Phone joins "VaderScan", then opens  http://10.42.0.1:8090  (CAN)  or  :8091  (K-line)
 
+5b. LAPTOP ON A CABLE (most stable link)
+   Pi, once:
+     sudo nmcli connection add type ethernet ifname eth0 con-name vader-direct ipv4.method manual ipv4.addresses 192.168.50.1/24
+     sudo nmcli connection up vader-direct
+   Laptop Ethernet adapter: IPv4 192.168.50.2, mask 255.255.255.0, no gateway
+   (192.168.50.x stays clear of the LGV network's 192.168.11.x)
+   Open  http://192.168.50.1:8090  (CAN)  or  :8091  (K-line);  terminal:  ssh pi@192.168.50.1
+   The Pi's Ethernet port is then the laptop link; the Pi uses Wi-Fi for internet / the phone.
+
 6. START ON POWER-UP
    sudo cp pi/vader-scan-can.service pi/vader-scan-kline.service /etc/systemd/system/
    sudo systemctl enable --now vader-scan-can vader-scan-kline
