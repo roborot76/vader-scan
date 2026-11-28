@@ -334,8 +334,9 @@ async function api2(path, body) {
 $("uIdent").onclick = () => uRun("/api/uds/ident", {}, r => didTable(r.rows));
 $("uRead").onclick = () => uRun("/api/uds/read", { dids: $("uDids").value }, r => didTable(r.rows));
 $("uDtc").onclick = () => uRun("/api/uds/dtc", {}, r => `<div class="dim">${esc(r.note)}</div>` +
-  (r.codes.length ? `<table><tr><th>Code</th><th>Status</th><th>Meaning of the status bits</th></tr>` +
-   r.codes.map(c => `<tr><td class="code">${c.code}</td><td class="code">${c.status}</td><td>${esc(c.meaning)}</td></tr>`).join("") + "</table>" : ""));
+  (r.codes.length ? `<table><tr><th>Code</th><th>Kind</th><th>Status</th><th>Meaning of the status bits</th></tr>` +
+   r.codes.map(c => `<tr><td class="code">${c.code}</td><td style="${c.kind === "active" ? "color:#ffb4b6;font-weight:600" : "color:#ffd78a"}">${c.kind}</td>
+     <td class="code">${c.status}</td><td>${esc(c.meaning)}</td></tr>`).join("") + "</table>" : ""));
 $("uRawBtn").onclick = () => uRun("/api/uds/raw", { hex: $("uRaw").value }, r =>
   `<table><tr><th>Request</th><td class="code">${esc(r.request)}</td></tr><tr><th>Answer</th><td class="code">${esc(r.answer) || "-"}</td></tr>
    <tr><th>ASCII</th><td class="code dim">${esc(r.ascii || "")}</td></tr><tr><th>Note</th><td>${esc(r.note)}</td></tr></table>`);

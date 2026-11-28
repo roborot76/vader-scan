@@ -38,6 +38,19 @@ NRC = {
 STATUS_BITS = ["test failed", "failed this cycle", "pending", "confirmed",
                "not completed since clear", "failed since clear", "not completed this cycle",
                "warning lamp requested"]
+ACTIVE_BITS = 0x01 | 0x02 | 0x04 | 0x08 | 0x80     # failing now, pending, confirmed, lamp
+HISTORY_BIT = 0x20                                  # failed at some point since the last clear
+
+
+def code_kind(status):
+    """'active', 'history' or None. A module lists every code it can set; codes whose
+    status only says 'test not completed' (bits 4 and 6) are not faults."""
+    st = int(status, 16) if isinstance(status, str) else status
+    if st & ACTIVE_BITS:
+        return "active"
+    if st & HISTORY_BIT:
+        return "history"
+    return None
 
 
 def parse_id(text):
@@ -144,12 +157,20 @@ class Reader:
             return {"codes": [], "note": "refused: " + NRC.get(a[2] if len(a) > 2 else 0, "?")}
         if a[0] != 0x59:
             return {"codes": [], "note": "unexpected answer " + _hex(a)}
-        recs, codes = a[3:], []
+        recs, codes, quiet = a[3:], [], 0
         for i in range(0, len(recs) - 3, 4):
             st = recs[i + 3]
-            codes.append({"code": _dtc(*recs[i:i + 3]), "status": f"{st:02X}",
+            kind = code_kind(st)
+            if kind is None:
+                quiet += 1                     # listed, but no failure bit set
+                continue
+            codes.append({"code": _dtc(*recs[i:i + 3]), "status": f"{st:02X}", "kind": kind,
                           "meaning": ", ".join(n for b, n in enumerate(STATUS_BITS) if st & (1 << b))})
-        return {"codes": codes, "note": f"{len(codes)} code(s), availability mask {a[2]:02X}"}
+        codes.sort(key=lambda c: (c["kind"] != "active", c["code"]))
+        act = sum(c["kind"] == "active" for c in codes)
+        return {"codes": codes, "quiet": quiet,
+                "note": f"{act} active, {len(codes) - act} history (failed since last clear); "
+                        f"{quiet} more listed with no failure bit (test not completed - not faults)"}
 
     def raw(self, req, resp, text):
         p = parse_hex(text)

@@ -22,6 +22,17 @@ from datetime import datetime
 KEEP_OPEN_S = 12 * 3600
 
 
+def _fault_codes(module_result):
+    """Only codes with a failure bit (also fixes visits saved before the filter existed)."""
+    from uds_tools import code_kind
+    out = []
+    for c in (module_result or {}).get("codes", []):
+        kind = c.get("kind") or code_kind(c["status"])
+        if kind:
+            out.append(dict(c, kind=kind))
+    return out
+
+
 def _now_iso():
     return datetime.now().isoformat(timespec="seconds")
 
@@ -306,11 +317,14 @@ class Garage:
                     out.append("<div class='dim'>" + " · ".join(f"{e(k)}: {e(x)}" for k, x in ident.items()) + "</div>")
                 d = (mc.get(key) or {}).get("data")
                 if d:
-                    if d.get("codes"):
-                        out.append("<table>" + "".join(f"<tr><td class=mono>{e(c['code'])}</td><td class=dim>status {e(c['status'])}</td>"
-                                                       f"<td>{e(c['meaning'])}</td></tr>" for c in d["codes"]) + "</table>")
+                    faults = _fault_codes(d)
+                    if faults:
+                        out.append("<table>" + "".join(
+                            f"<tr><td class=mono>{e(c['code'])}</td><td><span class='tag'>{e(c['kind'])}</span></td>"
+                            f"<td class=dim>status {e(c['status'])}</td><td>{e(c['meaning'])}</td></tr>"
+                            for c in faults) + "</table>")
                     else:
-                        out.append(f"<div class='dim'>{e(d.get('note', 'no codes'))}</div>")
+                        out.append("<div class='dim'>No faults in this module.</div>")
 
         out.append("<h2>Notes</h2>")
         out.append(f"<div class='notes'>{e(v.get('notes') or '')}</div>")
@@ -335,7 +349,8 @@ def _code_set(visit):
 def _visit_brief(v):
     m6 = (v.get("mode06") or {}).get("data") or {}
     fails = sum(1 for rows in m6.values() for t in rows if not t["pass"])
-    mods = sum(len((x.get("data") or {}).get("codes", [])) for x in (v.get("module_codes") or {}).values())
+    mods = sum(1 for x in (v.get("module_codes") or {}).values()
+               for c in _fault_codes(x.get("data")) if c["kind"] == "active")
     return {"id": v["id"], "started": v["started"], "ended": v.get("ended"),
             "codes": len(_code_set(v)), "codes_read": bool(v.get("codes")),
             "cleared": any(ev["what"] == "codes cleared" for ev in v.get("events", [])),
@@ -375,8 +390,8 @@ def _module_timeline(visits):
     rows = {}
     for v in visits:
         for key, x in (v.get("module_codes") or {}).items():
-            for c in (x.get("data") or {}).get("codes", []):
+            for c in _fault_codes(x.get("data")):
                 r = rows.setdefault((key, c["code"]), {"module": key, "code": c["code"], "cells": {}})
-                r["cells"][v["id"]] = c["status"]
+                r["cells"][v["id"]] = f'{c["status"]} {c["kind"]}'
     read = [v["id"] for v in visits if v.get("module_codes")]
     return {"visits": read, "rows": sorted(rows.values(), key=lambda r: (r["module"], r["code"]))}
