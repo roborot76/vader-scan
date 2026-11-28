@@ -199,6 +199,12 @@ $("btnConnect").onclick = async () => {
     $("vehicle").innerHTML = rows;
     ["btnCodes","btnClear","btnFreeze","btnLive","btnLog","btnM06"].forEach(b => $(b).disabled = false);
     showVisit(r.visit);
+    if (r.interface && r.interface !== "can") {          // K-line / J1850: one-byte module addresses
+      $("uReq").value = "10"; $("uResp").value = "-"; $("uResp").disabled = true;
+      $("mFrom").value = "01"; $("mTo").value = "7F"; $("mExt").parentElement.style.display = "none";
+      $("uFrom").value = "00"; $("uTo").value = "FF";
+      $("uDids").placeholder = "local IDs, e.g. 01, 02";
+    }
     readCodes();
   } catch (e) { $("status").textContent = "Not connected"; showErr($("vehicle"), e); }
 };
@@ -312,6 +318,7 @@ $("btnM06").onclick = async () => {
 /* ---------------- module reader ---------------- */
 function ids() { return { req: $("uReq").value.trim(), resp: $("uResp").value.trim() }; }
 $("uReq").addEventListener("input", () => {            // answer ID follows the usual pattern
+  if ($("uResp").disabled) return;
   const v = $("uReq").value.trim().toUpperCase();
   if (/^[0-9A-F]{3}$/.test(v)) $("uResp").value = (parseInt(v, 16) + 8).toString(16).toUpperCase();
   const m = v.match(/^18DA([0-9A-F]{2})F1$/); if (m) $("uResp").value = "18DAF1" + m[1];

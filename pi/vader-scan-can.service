@@ -1,0 +1,15 @@
+# Vader-scan on the Pi, CAN vehicles (PCAN-USB as can0), page on port 8090.
+# Install:  sudo cp vader-scan-can.service /etc/systemd/system/
+#           sudo systemctl enable --now vader-scan-can
+[Unit]
+Description=Vader-scan (CAN, PCAN-USB)
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/Vader-Scan
+ExecStart=/usr/bin/python3 /home/pi/Vader-Scan/vader_scan.py --interface socketcan --host 0.0.0.0 --web-port 8090 --no-browser
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

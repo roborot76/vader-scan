@@ -13,6 +13,26 @@ START
   cd C:\Users\LGV\Desktop\Vader-Scan
   python vader_scan.py              (real PCAN)
   python vader_scan.py --demo       (pretend van, no PCAN needed)
+  Or double-click  Start Vader-scan.bat  /  Start Vader-scan DEMO.bat
+
+K-LINE, L-LINE AND J1850 (older cars, about 1996-2007)
+  One-time:  python -m pip install pyserial
+  STN1110 board (SparkFun OBD-II UART), via a 3.3 V USB-serial adapter:
+    python vader_scan.py --interface elm --port COM6
+  KKL USB K-line cable:
+    python vader_scan.py --interface kline --port COM6
+  Options:  --init auto|fast|slow   (K-line wake-up: KWP2000 fast init, 5-baud init)
+            --lline rts|dtr|gpio:17 (drive the L-line during 5-baud init, where wired)
+            --protocol iso9141|kwp-slow|kwp-fast|j1850pwm|j1850vpw   (STN board)
+  Try without a car:  --demo-kline  (KWP2000)   --demo-kline-9141  (ISO 9141-2, 5-baud)   --demo-elm
+  What works on K-line / J1850: Connect, VIN, codes, freeze frame, clear codes, live data,
+  module reader (KWP2000: identify 1A, codes 18, local IDs 21, find modules).
+  Not yet: Mode 06 (older format), CAN page (no bus traffic on K-line).
+  Messages are logged to logs\kline_*.txt (with your marks).
+
+RASPBERRY PI 4 ("Vader box")
+  See pi\PI-SETUP.txt: install, PCAN as can0, K-line options, phone over the Pi's
+  own Wi-Fi, start on power-up, power from the OBD plug.
 
   The page opens at http://127.0.0.1:8090
   Top bar: OBD page | CAN page.   Stop the program: Ctrl+C in the terminal.
@@ -97,6 +117,9 @@ FILES
   uds_tools.py         module reader (read-only UDS), DID scan, module search, watch
   mode06.py            Mode 06 monitor names and unit/scaling table
   dbc.py               DBC read / decode / write
+  kline.py             K-line / L-line (raw cable or Pi chip) and STN/ELM board (also J1850)
+  sim_kline.py         pretend K-line car and STN board for the --demo-kline / --demo-elm modes
+  pi\                  Raspberry Pi setup notes and start-on-power-up service files
   vehicles.py          vehicle history: visits, timelines, printable report
   web\vehicles.html    Vehicles page
   dbc\demo.dbc         signal definitions for the --demo traffic

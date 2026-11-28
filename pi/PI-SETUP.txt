@@ -1,0 +1,51 @@
+VADER BOX - Raspberry Pi 4 setup
+================================
+
+1. SYSTEM
+   Raspberry Pi OS (64-bit, Bookworm or newer) on the SD card, user "pi".
+   sudo apt update && sudo apt full-upgrade -y
+   sudo apt install -y python3-can python3-serial python3-gpiozero git
+   (Debian packages - no pip needed on the Pi.)
+
+2. VADER-SCAN
+   git clone https://github.com/roborot76/vader-scan /home/pi/Vader-Scan
+   (private repo: sign in with your GitHub token when asked)
+   Update later with:  cd /home/pi/Vader-Scan && git pull
+
+3. PCAN-USB ON THE PI  (CAN vehicles)
+   Linux has the PEAK driver built in: plug the PCAN in, then  ip link show can0
+   Vader-scan sets the bit rate and listen-only itself with "sudo ip link ..." -
+   the first user on Raspberry Pi OS can sudo without a password, so this just works.
+   Test:  python3 vader_scan.py --interface socketcan --host 0.0.0.0
+
+4. K-LINE / L-LINE / J1850
+   a) STN1110 board (SparkFun OBD-II UART) through a 3.3 V USB-serial adapter:
+        python3 vader_scan.py --interface elm --port /dev/ttyUSB0 --host 0.0.0.0 --web-port 8091
+      Force a protocol if auto-search is slow:  --protocol iso9141 | kwp-slow | kwp-fast | j1850pwm | j1850vpw
+   b) KKL USB cable:
+        python3 vader_scan.py --interface kline --port /dev/ttyUSB0 --host 0.0.0.0 --web-port 8091
+   c) K-line chip on the Pi's own serial port (GPIO 14 TX / 15 RX):
+      - In /boot/firmware/config.txt add:   enable_uart=1   and   dtoverlay=disable-bt
+        (gives the accurate serial port to GPIO 14/15; K-line timing needs it)
+      - sudo raspi-config -> Interface Options -> Serial Port:
+        login shell over serial = NO, serial port hardware = YES. Reboot.
+      - L-line driver input on a GPIO, e.g. BCM 17:
+        python3 vader_scan.py --interface kline --port /dev/serial0 --lline gpio:17 --host 0.0.0.0 --web-port 8091
+   Wake-up choice for raw K-line: --init auto (fast, then 5-baud) | fast | slow
+
+5. PHONE AS THE SCREEN
+   Pi's own Wi-Fi hotspot (works with no other network around):
+     sudo nmcli device wifi hotspot ssid VaderScan password <choose-one>
+     sudo nmcli connection modify Hotspot connection.autoconnect yes
+   Phone joins "VaderScan", then opens  http://10.42.0.1:8090  (CAN)  or  :8091  (K-line)
+
+6. START ON POWER-UP
+   sudo cp pi/vader-scan-can.service pi/vader-scan-kline.service /etc/systemd/system/
+   sudo systemctl enable --now vader-scan-can vader-scan-kline
+   Logs:  journalctl -u vader-scan-can -f
+
+7. POWER IN THE VEHICLE
+   OBD pin 16 (+12 V) -> 3 A fuse -> 12 V-to-5 V 3 A USB-C converter -> Pi.  Ground: OBD pins 4/5.
+   Bench: official Raspberry Pi 4 USB-C supply (5.1 V 3 A).
+   Shut down cleanly before unplugging:  sudo shutdown now
+   (A Pi pulled without shutdown can corrupt its SD card.)

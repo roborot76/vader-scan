@@ -31,6 +31,7 @@ import uds_tools
 import vehicles
 import pids as pidtable
 from obd import ObdError, ObdLink
+import kline
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(HERE, "logs")
@@ -45,9 +46,13 @@ PORT = 8090
 class Scanner:
     """Owns the CAN bus. One lock, so only one request is on the wire at a time."""
 
-    def __init__(self, demo, channel):
+    def __init__(self, demo, channel, opts=None):
         self.demo = demo
         self.channel = channel
+        # interface: pcan (Windows/Linux PEAK driver), socketcan (Linux kernel driver, e.g. Pi),
+        #            kline (KKL cable / K-line chip), elm (STN1110/ELM327 board)
+        self.opts = opts or {"interface": "pcan"}
+        self.iface = self.opts.get("interface", "pcan")
         self.lock = threading.Lock()
         self.link = None
         self.live_pids = {}         # ecu_id -> [pids]
@@ -82,14 +87,47 @@ class Scanner:
             self.listen_stop()           # one owner of the PCAN at a time
         if self.link:
             return
-        if self.demo:
+        o = self.opts
+        if self.iface == "kline":
+            factory = None
+            if self.demo:
+                import sim_kline
+                factory = lambda: sim_kline.SimKLineSerial("iso9141" if o.get("demo_9141") else "kwp")
+            t = kline.RawKLine(o.get("port"), o.get("init", "auto"), o.get("lline", "none"), factory)
+            self.link = kline.KLineLink(t)
+        elif self.iface == "elm":
+            factory = None
+            if self.demo:
+                import sim_kline
+                factory = sim_kline.SimElmSerial
+            t = kline.ElmAdapter(o.get("port"), o.get("protocol", "auto"), int(o.get("baud", 9600)), factory)
+            self.link = kline.KLineLink(t)
+        elif self.demo:
             from demo_bus import DemoBus, DemoCan
             self.link = ObdLink(DemoBus(), DemoCan)
         else:
-            import can          # python-can, uses the PEAK driver (PCANBasic.dll)
-            bus = can.Bus(interface="pcan", channel=self.channel, bitrate=500000)
+            import can          # python-can
+            if self.iface == "socketcan":
+                self._socketcan_setup(500000, listen_only=False)
+                bus = can.Bus(interface="socketcan", channel=self.channel)
+            else:                # PEAK driver (PCANBasic.dll on Windows, libpcanbasic on Linux)
+                bus = can.Bus(interface="pcan", channel=self.channel, bitrate=500000)
             self.link = ObdLink(bus, can)
+        self.link.kind = getattr(self.link, "kind", "can")
         self._start_active()
+
+    def _socketcan_setup(self, bitrate, listen_only):
+        """Linux (Pi): the PCAN-USB appears as can0 through the kernel's peak_usb driver.
+        The bit rate and listen-only are set on the interface itself."""
+        import subprocess
+        cmds = [["sudo", "ip", "link", "set", self.channel, "down"],
+                ["sudo", "ip", "link", "set", self.channel, "up", "type", "can", "bitrate", str(bitrate)]
+                + (["listen-only", "on"] if listen_only else [])]
+        for c in cmds:
+            r = subprocess.run(c, capture_output=True, text=True)
+            if r.returncode != 0 and "down" not in c:
+                raise ObdError(f"Could not set up {self.channel}: {r.stderr.strip() or r.stdout.strip()} "
+                               f"(command: {' '.join(c)})")
 
     # ---------- actions ----------
     def connect(self):
@@ -103,6 +141,7 @@ class Scanner:
             result["live_pid_count"] = {self.link.ecu_name(e): len(p)
                                         for e, p in self.live_pids.items()}
             result["demo"] = self.demo
+            result["interface"] = self.link.kind
             result["visit"] = self.garage.open_visit(result)
             if self.active:
                 vid = result["visit"]["id"] if result["visit"] else None
@@ -224,7 +263,21 @@ class Scanner:
     # ---------- recording of the OBD page's own traffic ----------
     def _start_active(self):
         """Everything the OBD page sends and receives is recorded too, so the
-        CAN page (sniffer, graph, diagnostics) can look at it."""
+        CAN page (sniffer, graph, diagnostics) can look at it.
+        On K-line / J1850 the messages go to a text log in logs folder instead."""
+        if self.link.kind != "can":
+            os.makedirs(LOG_DIR, exist_ok=True)
+            name = datetime.now().strftime("kline_%Y%m%d_%H%M%S.txt")
+            f = open(os.path.join(LOG_DIR, name), "w", encoding="utf-8")
+            f.write("# Vader-scan K-line / J1850 message log: time, direction, bytes (hex)\n")
+            zero = time.time()
+
+            def log(direction, data):
+                f.write(f"{time.time() - zero:.3f} {direction} {' '.join(f'{b:02X}' for b in data)}\n")
+                f.flush()
+            self.link.t.on_message = log
+            self.active = {"rec": _TextRec(f, "logs/" + name), "zero": zero, "kline": True}
+            return
         session = can_tools.Session("active")
         rec = can_tools.Recorder(REC_DIR, prefix="obd")
         session.source = rec.name
@@ -240,7 +293,7 @@ class Scanner:
 
     def _active_frame(self, fid, ext, data):
         a = self.active
-        if not a:
+        if not a or a.get("kline"):
             return
         t = time.time() - a["zero"]
         a["session"].add(t, fid, ext, data)
@@ -375,6 +428,9 @@ class Scanner:
     def _open_passive(self, bitrate):
         """Open the PCAN in listen-only: it never sends, never acknowledges."""
         import can
+        if self.iface == "socketcan":
+            self._socketcan_setup(bitrate, listen_only=True)
+            return can.Bus(interface="socketcan", channel=self.channel)
         try:
             bus = can.Bus(interface="pcan", channel=self.channel, bitrate=bitrate,
                           state=can.BusState.PASSIVE)
@@ -421,6 +477,9 @@ class Scanner:
         return chosen, note
 
     def listen_start(self, bitrate="500000"):
+        if self.iface in ("kline", "elm"):
+            raise ObdError("The CAN page needs the PCAN. Vader-scan was started for K-line / J1850 "
+                           "(one tester talking to one ECU - there's no bus traffic to record).")
         with self.can_lock:
             if self.can_mode == "listening":
                 return self.can_state()
@@ -514,6 +573,11 @@ class Scanner:
         return self.session.duration if self.session else 0.0
 
     def mark(self, text):
+        if self.active and self.active.get("kline"):
+            t = time.time() - self.active["zero"]
+            text = (text or "").strip() or "mark"
+            self.active["rec"].mark(t, text)
+            return {"t": round(t, 3), "text": text}
         if self.can_mode not in ("listening", "active"):
             raise ObdError("Marks are added while recording.")
         t = self._now()
@@ -634,6 +698,23 @@ class Scanner:
         return {"series": out, "duration": s.duration,
                 "marks": [{"t": t, "text": x} for t, x in s.marks],
                 "cursor": self.player.cursor if self.player else None}
+
+
+class _TextRec:
+    """Minimal recorder for the K-line text log (same close/mark/name as the CAN recorder)."""
+
+    def __init__(self, f, name):
+        self.f, self.name = f, name
+
+    def mark(self, t, text):
+        self.f.write(f"{t:.3f} MARK {text}\n")
+        self.f.flush()
+
+    def close(self):
+        try:
+            self.f.close()
+        except Exception:
+            pass
 
 
 # ---------------- web server ----------------
@@ -777,15 +858,51 @@ def decode_for_page(res):
 def main():
     global SCANNER
     ap = argparse.ArgumentParser(description="Vader-scan OBD-II tool")
-    ap.add_argument("--demo", action="store_true", help="pretend ECU, no vehicle needed")
-    ap.add_argument("--channel", default="PCAN_USBBUS1", help="PCAN channel name")
+    ap.add_argument("--demo", action="store_true", help="pretend CAN vehicle, no hardware needed")
+    ap.add_argument("--demo-kline", action="store_true", help="pretend K-line car (KWP2000, fast init)")
+    ap.add_argument("--demo-kline-9141", action="store_true", help="pretend K-line car (ISO 9141-2, 5-baud)")
+    ap.add_argument("--demo-elm", action="store_true", help="pretend STN/ELM board on a K-line car")
+    ap.add_argument("--interface", default="pcan", choices=["pcan", "socketcan", "kline", "elm"],
+                    help="pcan (default), socketcan (Pi/Linux: PCAN as can0), kline (KKL cable or "
+                         "K-line chip), elm (STN1110/ELM327 board)")
+    ap.add_argument("--channel", default=None, help="CAN channel: PCAN_USBBUS1 (pcan) or can0 (socketcan)")
+    ap.add_argument("--port", default=None, help="serial port for kline/elm: COM5, /dev/ttyUSB0, /dev/serial0")
+    ap.add_argument("--init", default="auto", choices=["auto", "fast", "slow"],
+                    help="K-line wake-up: fast (KWP2000), slow (5-baud), auto tries fast then slow")
+    ap.add_argument("--lline", default="none",
+                    help="L-line driver for 5-baud init: none, rts, dtr, or gpio:<BCM pin> on the Pi")
+    ap.add_argument("--protocol", default="auto",
+                    choices=["auto", "iso9141", "kwp-slow", "kwp-fast", "j1850pwm", "j1850vpw"],
+                    help="STN/ELM board protocol (auto = let the board find it)")
+    ap.add_argument("--baud", default=9600, type=int, help="STN/ELM board serial speed")
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="127.0.0.1 = this computer only; 0.0.0.0 = reachable from your phone (Pi)")
+    ap.add_argument("--web-port", default=PORT, type=int,
+                    help="page port (default 8090); run a second copy on 8091 for K-line next to CAN")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
 
-    SCANNER = Scanner(args.demo, args.channel)
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    url = f"http://127.0.0.1:{PORT}"
-    print(f"Vader-scan running at {url}  ({'DEMO' if args.demo else args.channel})")
+    iface = args.interface
+    demo = args.demo or args.demo_kline or args.demo_kline_9141 or args.demo_elm
+    if args.demo_kline or args.demo_kline_9141:
+        iface = "kline"
+    if args.demo_elm:
+        iface = "elm"
+    if iface in ("kline", "elm") and not args.port and not demo:
+        ap.error("--port is needed for kline / elm, e.g. --port COM5 or --port /dev/ttyUSB0")
+    channel = args.channel or ("can0" if iface == "socketcan" else "PCAN_USBBUS1")
+    opts = {"interface": iface, "port": args.port, "init": "slow" if args.demo_kline_9141 else args.init,
+            "lline": args.lline, "protocol": args.protocol, "baud": args.baud,
+            "demo_9141": args.demo_kline_9141}
+    SCANNER = Scanner(demo, channel, opts)
+    server = ThreadingHTTPServer((args.host, args.web_port), Handler)
+    url = f"http://127.0.0.1:{args.web_port}"
+    port_txt = args.port or "simulated"
+    where = {"pcan": channel, "socketcan": channel, "kline": f"K-line {port_txt}",
+             "elm": f"STN/ELM {port_txt}"}[iface]
+    print(f"Vader-scan running at {url}  ({'DEMO ' if demo else ''}{where})")
+    if args.host != "127.0.0.1":
+        print(f"Reachable from other devices on port {args.web_port} (use this computer's IP address).")
     print("Ctrl+C to stop.")
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()

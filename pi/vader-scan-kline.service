@@ -1,0 +1,17 @@
+# Vader-scan on the Pi, K-line / J1850 vehicles (STN1110 board on USB), page on port 8091.
+# For a raw K-line chip on the Pi's serial port use instead:
+#   --interface kline --port /dev/serial0 --lline gpio:17
+# Install:  sudo cp vader-scan-kline.service /etc/systemd/system/
+#           sudo systemctl enable --now vader-scan-kline
+[Unit]
+Description=Vader-scan (K-line / J1850, STN board)
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/Vader-Scan
+ExecStart=/usr/bin/python3 /home/pi/Vader-Scan/vader_scan.py --interface elm --port /dev/ttyUSB0 --host 0.0.0.0 --web-port 8091 --no-browser
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
