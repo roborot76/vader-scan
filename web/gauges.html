@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vader-scan · Gauges</title>
+<style>
+  :root { --bg:#111317; --card:#1b1e24; --line:#2c313a; --text:#e6e8eb; --dim:#8a919c;
+          --red:#e5484d; --amber:#f5a524; --green:#30a46c; --blue:#3e8ed0; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:10px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { margin:0; font-size:19px; letter-spacing:.5px; }
+  nav a { color:var(--dim); text-decoration:none; padding:4px 10px; border-radius:6px; }
+  nav a.on { color:var(--text); background:#262a32; }
+  #status { color:var(--dim); flex:1; }
+  button, select, input { background:#262a32; color:var(--text); border:1px solid var(--line);
+           border-radius:6px; padding:5px 10px; font:inherit; }
+  button { cursor:pointer; } button:hover { border-color:var(--blue); }
+  button.primary { background:var(--blue); border-color:var(--blue); }
+  main { display:grid; grid-template-columns:260px minmax(0,1fr); gap:14px; padding:12px 18px; }
+  aside { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px;
+          max-height:calc(100vh - 80px); overflow:auto; position:sticky; top:12px; }
+  aside input { width:100%; margin-bottom:6px; }
+  .sec { font-size:12px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin:10px 4px 4px; }
+  .grp { font-size:12px; color:var(--dim); margin:8px 4px 2px; }
+  .item { display:flex; justify-content:space-between; gap:6px; padding:4px 6px; border-radius:6px; cursor:pointer; }
+  .item:hover { background:#262a32; }
+  .item.on { background:#22324a; }
+  .item .u { color:var(--dim); font-size:12px; white-space:nowrap; }
+  .tag { font-size:11px; padding:0 6px; border-radius:4px; }
+  .t-obd { background:#262a32; color:var(--dim); } .t-bus { background:#1d3350; color:#9cc7f0; }
+  .empty { color:var(--dim); font-size:13px; padding:4px 6px; }
+  #cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:10px; align-content:start; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .card .top { display:flex; justify-content:space-between; align-items:center; gap:6px; color:var(--dim); font-size:13px; }
+  .card .top .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .card .x { background:none; border:none; color:var(--dim); padding:0 4px; font-size:16px; }
+  .card .val { font-size:32px; font-weight:600; margin:4px 0 6px; font-variant-numeric:tabular-nums; }
+  .card .val small { font-size:14px; color:var(--dim); font-weight:400; margin-left:4px; }
+  .card.stale .val { color:var(--dim); }
+  .bar { height:8px; background:#262a32; border-radius:4px; overflow:hidden; }
+  .bar div { height:100%; background:var(--blue); }
+  .rng { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); margin-top:3px; }
+  .rng span { cursor:pointer; } .rng span:hover { color:var(--text); }
+  .rng input { width:70px; padding:1px 4px; font-size:12px; }
+  .note { font-size:12px; color:var(--dim); margin-top:4px; min-height:16px; }
+  #hint { color:var(--dim); padding:30px 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>VADER-SCAN</h1>
+  <nav><a href="/">OBD</a><a href="/can">CAN</a><a href="/gauges" class="on">Gauges</a><a href="/vehicles">Vehicles</a></nav>
+  <span id="status">Loading…</span>
+  <label style="color:var(--dim);font-size:13px">DBC
+    <select id="dbc"><option value="">none</option></select></label>
+  <button id="connect" class="primary" style="display:none">Connect</button>
+</header>
+<main>
+  <aside>
+    <input id="q" placeholder="Search: rail, brake, coolant…">
+    <div class="sec">Used last</div>
+    <div id="used"></div>
+    <div class="sec">Available on this vehicle</div>
+    <div id="avail"></div>
+  </aside>
+  <section>
+    <div id="speed" class="note" style="margin:0 0 8px"></div>
+    <div id="cards"></div>
+    <div id="hint">Pick gauges from the list on the left. "Used last" holds what you used before on this vehicle.</div>
+  </section>
+</main>
+<script>
+// State: catalog = everything the vehicle offers; used = [{key,min,max}] most recent first;
+// cards = keys on screen now (start empty each time the page opens).
+let S = { vin:"", catalog:[], used:[], cards:[], connected:false, listening:false };
+const byKey = k => S.catalog.find(i => i.key === k);
+const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function getJ(p) { const r = await fetch(p); const j = await r.json(); if (j.error) throw new Error(j.error); return j; }
+async function postJ(p, b) {
+  const r = await fetch(p, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(b || {}) });
+  const j = await r.json(); if (j.error) throw new Error(j.error); return j;
+}
+
+function rangeOf(k) {
+  const u = S.used.find(x => x.key === k), c = byKey(k) || {};
+  return { min: u && u.min != null ? u.min : c.min, max: u && u.max != null ? u.max : c.max };
+}
+
+async function load() {
+  try {
+    const j = await getJ("/api/gauges" + (S.vin && !S.connected ? "?vin=" + encodeURIComponent(S.vin) : ""));
+    Object.assign(S, { vin:j.vin, catalog:j.catalog, used:j.used, connected:j.connected, listening:j.listening });
+    const sel = document.getElementById("dbc");
+    sel.innerHTML = `<option value="">none</option>` + j.dbc_files.map(f => `<option ${f === j.dbc ? "selected" : ""}>${esc(f)}</option>`).join("");
+    document.getElementById("connect").style.display = j.connected ? "none" : "";
+    status(j);
+  } catch (e) { document.getElementById("status").textContent = e.message; }
+  drawList(); drawCards();
+}
+
+function status(j) {
+  const who = j.vin ? `${j.vehicle || ""} ${j.vin}`.trim() : "no vehicle yet";
+  let st = j.connected ? "connected" : j.listening ? "CAN page listening (bus gauges only)" :
+           j.vin ? `not connected – list saved ${esc((j.updated || "").replace("T", " "))}` : "connect to a vehicle";
+  document.getElementById("status").textContent = `${who} · ${st}` + (j.demo ? " · DEMO" : "");
+}
+
+function itemHtml(i) {
+  const on = S.cards.includes(i.key);
+  return `<div class="item ${on ? "on" : ""}" data-k="${esc(i.key)}"><span>${esc(i.name)}</span>
+    <span class="u">${esc(i.unit === "raw" ? "" : i.unit)} <span class="tag t-${i.kind}">${i.kind.toUpperCase()}</span></span></div>`;
+}
+
+function drawList() {
+  const q = document.getElementById("q").value.toLowerCase();
+  const hit = i => !q || (i.name + " " + i.group + " " + (i.pid || "") + " " + (i.id || "")).toLowerCase().includes(q);
+  const used = S.used.map(u => byKey(u.key)).filter(i => i && hit(i));
+  document.getElementById("used").innerHTML = used.length ? used.map(itemHtml).join("")
+      : `<div class="empty">${S.used.length ? "No match" : "Nothing yet for this vehicle"}</div>`;
+  let html = "", last = "";
+  S.catalog.filter(hit).forEach(i => {
+    if (i.group !== last) { html += `<div class="grp">${esc(i.group)}</div>`; last = i.group; }
+    html += itemHtml(i);
+  });
+  document.getElementById("avail").innerHTML = html ||
+      `<div class="empty">${S.catalog.length ? "No match" : "Connect once and the list fills in for this VIN"}</div>`;
+  document.querySelectorAll("aside .item").forEach(e => e.onclick = () => toggle(e.dataset.k));
+}
+
+function cardHtml(k) {
+  const i = byKey(k) || { name:k, unit:"", kind:"obd" }, r = rangeOf(k);
+  return `<div class="card" id="c-${CSS.escape(k)}" data-k="${esc(k)}">
+    <div class="top"><span class="nm" title="${esc(i.group || "")}">${esc(i.name)}</span>
+      <span><span class="tag t-${i.kind}">${i.kind.toUpperCase()}</span><button class="x" title="Remove">×</button></span></div>
+    <div class="val">—<small>${esc(i.unit === "raw" ? "" : i.unit)}</small></div>
+    <div class="bar"><div style="width:0%"></div></div>
+    <div class="rng"><span data-e="min" title="Click to change">${r.min}</span><span data-e="max" title="Click to change">${r.max}</span></div>
+    <div class="note"></div></div>`;
+}
+
+function drawCards() {
+  const box = document.getElementById("cards");
+  box.innerHTML = S.cards.map(cardHtml).join("");
+  document.getElementById("hint").style.display = S.cards.length ? "none" : "";
+  box.querySelectorAll(".card").forEach(c => {
+    c.querySelector(".x").onclick = () => toggle(c.dataset.k);
+    c.querySelectorAll(".rng span").forEach(sp => sp.onclick = () => editRange(c.dataset.k, sp));
+  });
+}
+
+function editRange(k, sp) {
+  const inp = document.createElement("input");
+  inp.type = "number"; inp.step = "any"; inp.value = sp.textContent;
+  sp.replaceWith(inp); inp.focus(); inp.select();
+  const done = () => {
+    const v = parseFloat(inp.value), which = sp.dataset.e;
+    if (!isNaN(v)) {
+      let u = S.used.find(x => x.key === k);
+      if (!u) { u = { key:k }; S.used.unshift(u); }
+      u[which] = v;
+      save();
+    }
+    drawCards();
+  };
+  inp.onkeydown = e => { if (e.key === "Enter") inp.blur(); if (e.key === "Escape") { inp.value = sp.textContent; inp.blur(); } };
+  inp.onblur = done;
+}
+
+function toggle(k) {
+  if (S.cards.includes(k)) S.cards = S.cards.filter(x => x !== k);
+  else {
+    S.cards.push(k);
+    const old = S.used.find(x => x.key === k);
+    S.used = [old || { key:k }, ...S.used.filter(x => x.key !== k)].slice(0, 24);   // most recent on top
+  }
+  save(); drawList(); drawCards();
+}
+
+function save(extra) {
+  return postJ("/api/gauges/set", Object.assign({ cards:S.cards, used:S.used, vin:S.vin }, extra || {}))
+    .catch(e => document.getElementById("status").textContent = e.message);
+}
+
+function fmt(v) {
+  if (Number.isInteger(v)) return String(v);
+  const a = Math.abs(v);
+  return a >= 1000 ? Math.round(v).toString() : a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2);
+}
+
+async function tick() {
+  if (!S.cards.length) return;
+  let j;
+  try { j = await getJ("/api/gauges/values"); } catch (e) { return; }
+  if (j.connected !== S.connected || j.listening !== S.listening) { S.connected = j.connected; S.listening = j.listening; load(); return; }
+  S.cards.forEach(k => {
+    const c = document.getElementById("c-" + CSS.escape(k)); if (!c) return;
+    const x = j.values[k], i = byKey(k) || {}, r = rangeOf(k), unit = i.unit === "raw" ? "" : (i.unit || "");
+    const val = c.querySelector(".val"), bar = c.querySelector(".bar div"), note = c.querySelector(".note");
+    if (!x) { val.innerHTML = `—<small>${esc(unit)}</small>`; bar.style.width = "0%";
+              note.textContent = !j.connected && i.kind === "obd" ? "not connected" : "no data yet"; c.classList.add("stale"); return; }
+    const num = typeof x.v === "number";
+    val.innerHTML = (x.text != null ? esc(x.text) : num ? fmt(x.v) : "—") + (x.text == null || num ? `<small>${esc(unit)}</small>` : "");
+    const pct = num && r.max > r.min ? Math.max(0, Math.min(100, (x.v - r.min) / (r.max - r.min) * 100)) : 0;
+    bar.style.width = pct + "%";
+    bar.parentElement.style.visibility = num ? "" : "hidden";
+    const stale = x.age > 2;
+    c.classList.toggle("stale", stale);
+    note.textContent = stale ? `no update for ${Math.round(x.age)} s` : "";
+  });
+  document.getElementById("speed").textContent = j.connected && j.obd
+    ? `OBD: ${j.obd} PID${j.obd > 1 ? "s" : ""} asked, ${j.sweep_ms} ms per round` + (j.live_page ? " (OBD page live data is running)" : "")
+    : "";
+}
+
+document.getElementById("q").oninput = drawList;
+document.getElementById("dbc").onchange = async e => {
+  try {
+    const j = await postJ("/api/gauges/set", { cards:S.cards, used:S.used, vin:S.vin, dbc:e.target.value });
+    Object.assign(S, { catalog:j.catalog, used:j.used });
+    drawList(); drawCards();
+  } catch (err) { document.getElementById("status").textContent = err.message; }
+};
+document.getElementById("connect").onclick = async () => {
+  const st = document.getElementById("status"); st.textContent = "Connecting…";
+  try { await postJ("/api/connect"); } catch (e) { st.textContent = e.message; return; }
+  load();
+};
+load();
+setInterval(tick, 250);
+</script>
+</body>
+</html>

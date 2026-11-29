@@ -20,6 +20,7 @@ import re
 SG_RE = re.compile(r'^\s*SG_\s+(\w+)\s*(\S*)\s*:\s*(\d+)\|(\d+)@([01])([+-])\s*'
                    r'\(([-\d.eE+]+),([-\d.eE+]+)\)\s*\[([-\d.eE+]+)\|([-\d.eE+]+)\]\s*"([^"]*)"')
 BO_RE = re.compile(r'^\s*BO_\s+(\d+)\s+(\w+)\s*:\s*(\d+)')
+VAL_RE = re.compile(r'^\s*VAL_\s+(\d+)\s+(\w+)\s+(.*);')
 
 
 class Dbc:
@@ -38,7 +39,11 @@ class Dbc:
                 continue
             v = extract(data, s)
             if v is not None:
-                out.append({"name": s["name"], "value": v, "unit": s["unit"]})
+                row = {"name": s["name"], "value": v, "unit": s["unit"]}
+                names = s.get("values")
+                if names and v in names:
+                    row["text"] = names[v]          # VAL_ table: 104 -> "P"
+                out.append(row)
         return out
 
     def listing(self):
@@ -46,7 +51,8 @@ class Dbc:
         for (fid, ext), m in sorted(self.messages.items()):
             for s in m["signals"]:
                 rows.append({"id": f"{fid:08X}" if ext else f"{fid:03X}", "message": m["name"],
-                             "signal": s["name"], "unit": s["unit"], "mux": bool(s["mux"])})
+                             "signal": s["name"], "unit": s["unit"], "mux": bool(s["mux"]),
+                             "min": s["min"], "max": s["max"], "idnum": fid, "ext": ext})
         return rows
 
 
@@ -71,6 +77,15 @@ def load(path):
                     "signed": m.group(6) == "-", "scale": float(m.group(7)),
                     "offset": float(m.group(8)), "min": float(m.group(9)),
                     "max": float(m.group(10)), "unit": m.group(11)})
+                continue
+            m = VAL_RE.match(line)
+            if m:                                   # value names, e.g. VAL_ 174 Gear 104 "P" 89 "R" ;
+                raw = int(m.group(1))
+                key = (raw & 0x1FFFFFFF, bool(raw & 0x80000000))
+                pairs = re.findall(r'(-?\d+)\s+"([^"]*)"', m.group(3))
+                for sig in d.messages.get(key, {}).get("signals", []):
+                    if sig["name"] == m.group(2):
+                        sig["values"] = {float(k): t for k, t in pairs}
     return d
 
 

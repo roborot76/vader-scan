@@ -38,12 +38,29 @@ class DemoBus:
 
     # ---- python-can style API ----
     def recv(self, timeout=None):
-        try:
-            if timeout == 0:
+        """Diagnostic answers, plus the made-up periodic traffic of dbc/demo.dbc
+        (engine speed, brake, gear), so bus gauges work in demo too."""
+        deadline = None if timeout is None else time.time() + timeout
+        while True:
+            self._broadcast()
+            try:
                 return self.rx.get_nowait()
-            return self.rx.get(timeout=timeout)
-        except queue.Empty:
-            return None
+            except queue.Empty:
+                pass
+            if deadline is not None and time.time() >= deadline:
+                return None
+            time.sleep(0.003)
+
+    def _broadcast(self):
+        if not hasattr(self, "traffic"):
+            import can_tools
+            self.traffic = can_tools.DemoTrafficBus()
+            self.periodic = {k: v for k, v in self.traffic.sched.items() if k != 0x3E0}
+        now = time.time()
+        for fid, period in self.periodic.items():
+            if now >= self.traffic.next[fid]:
+                self.traffic.next[fid] = now + period
+                self.rx.put(Msg(fid, self.traffic._payload(fid, now)))
 
     def send(self, msg):
         if msg.is_extended_id:

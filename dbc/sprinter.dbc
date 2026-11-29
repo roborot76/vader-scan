@@ -14,23 +14,23 @@ BO_ 849 MSG_351: 8 Vector__XXX
  SG_ Brake_switch_2 : 13|1@1+ (1,0) [0|1] "" Vector__XXX
 
 BO_ 135 MSG_087: 8 Vector__XXX
- SG_ Brake_pressure_A : 16|16@1+ (1,0) [0|65535] "counts" Vector__XXX
- SG_ Brake_pressure_B : 32|16@1+ (1,0) [0|65535] "counts" Vector__XXX
+ SG_ Brake_pressure_A : 16|16@1+ (1,0) [0|3500] "counts" Vector__XXX
+ SG_ Brake_pressure_B : 32|16@1+ (1,0) [0|3500] "counts" Vector__XXX
 
 BO_ 150 MSG_096: 8 Vector__XXX
- SG_ Brake_096 : 48|16@1+ (1,0) [0|65535] "counts" Vector__XXX
+ SG_ Brake_096 : 48|16@1+ (1,0) [0|1200] "counts" Vector__XXX
 
 BO_ 174 MSG_0AE: 8 Vector__XXX
  SG_ Gear_lever : 48|8@1+ (1,0) [0|255] "" Vector__XXX
 
 BO_ 697 MSG_2B9: 8 Vector__XXX
- SG_ Out_of_park : 16|8@1+ (1,0) [0|255] "" Vector__XXX
+ SG_ Out_of_park : 16|8@1+ (1,0) [0|1] "" Vector__XXX
 
 BO_ 1173 MSG_495: 8 Vector__XXX
  SG_ Reverse_state : 8|8@1+ (1,0) [0|255] "" Vector__XXX
 
 BO_ 829 MSG_33D: 8 Vector__XXX
- SG_ Reverse_state_2 : 48|8@1+ (1,0) [0|255] "" Vector__XXX
+ SG_ Reverse_state_2 : 48|8@1+ (1,0) [0|3] "" Vector__XXX
 
 CM_ "2024 Mercedes Sprinter diesel, VIN W1Y4NBHY2RT183403. Signals found in recordings 2026-11-27 (rolling) and can_20261128_094005 (still, warm engine). Read-only listening on the OBD port, 500k.";
 CM_ SG_ 32 Brake_switch "1 = pedal pressed. Same switch times as 351 Brake_switch_2.";
@@ -44,3 +44,9 @@ CM_ SG_ 697 Out_of_park "0 in P, 1 out of P.";
 CM_ SG_ 1173 Reverse_state "0x02 normal, 0xFF in R.";
 CM_ SG_ 829 Reverse_state_2 "0 normal, 3 in R.";
 VAL_ 174 Gear_lever 104 "P" 89 "R" 12 "D" ;
+VAL_ 32 Brake_switch 0 "off" 1 "ON" ;
+VAL_ 32 Reverse_flag 0 "off" 1 "ON" ;
+VAL_ 849 Brake_switch_2 0 "off" 1 "ON" ;
+VAL_ 697 Out_of_park 0 "in P" 1 "out of P" ;
+VAL_ 1173 Reverse_state 2 "normal" 255 "R" ;
+VAL_ 829 Reverse_state_2 0 "normal" 3 "R" ;

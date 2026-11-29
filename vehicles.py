@@ -183,6 +183,30 @@ class Garage:
                 "started": v["started"], "notes": v["notes"],
                 "recordings": v["recordings"], "events": len(v["events"])}
 
+    # ---------- gauges (per VIN) ----------
+    def gauges_load(self, vin):
+        """{"catalog": [...], "used": [{"key", "min", "max"}, ...], "dbc": ""} for this VIN."""
+        d = _read_json(os.path.join(self._vdir(vin), "gauges.json"), {}) or {}
+        return {"catalog": d.get("catalog", []), "used": d.get("used", []),
+                "dbc": d.get("dbc", ""), "updated": d.get("updated", "")}
+
+    def gauges_save(self, vin, **changes):
+        os.makedirs(self._vdir(vin), exist_ok=True)
+        d = self.gauges_load(vin)
+        d.update(changes)
+        d["updated"] = _now_iso()
+        _write_json(os.path.join(self._vdir(vin), "gauges.json"), d)
+        return d
+
+    def gauges_last_vin(self):
+        """The VIN whose gauge list was used most recently (for the page before Connect)."""
+        best = (0, None)
+        for n in os.listdir(self.dir):
+            p = os.path.join(self.dir, n, "gauges.json")
+            if os.path.isfile(p):
+                best = max(best, (os.path.getmtime(p), n))
+        return best[1]
+
     # ---------- vehicles ----------
     def update_vehicle(self, vin, name=None, notes=None):
         path = self._vehicle_path(vin)

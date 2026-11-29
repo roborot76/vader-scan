@@ -31,6 +31,7 @@ import uds_tools
 import vehicles
 import vin as vinmod
 import pids as pidtable
+import gauges as gaugemod
 from obd import ObdError, ObdLink
 import kline
 
@@ -81,6 +82,13 @@ class Scanner:
         self.job = None             # DID scan / module search running in the background
         self.watch = None           # DID watch running in the background
         self.garage = vehicles.Garage(VEH_DIR)
+        # Gauges page
+        self.g_raw = {}             # (ecu, pid) -> (answer bytes, time) - shared with the live loop
+        self.g_cards = []           # keys on screen
+        self.g_need = {}            # pid -> {ecu ids} the cards need asked
+        self.g_on = False
+        self.g_poll = 0.0
+        self.g_sweep_ms = 0
 
     # ---------- bus ----------
     def open(self):
@@ -134,6 +142,7 @@ class Scanner:
     def connect(self):
         with self.lock:
             self.open()
+            self.g_raw = {}                      # answers from a previous vehicle don't carry over
             result = self.link.connect()
             result.update(self.link.vehicle_info())
             sup = self.link.supported_pids(0x01)
@@ -231,6 +240,7 @@ class Scanner:
                     answers = self.link.read_pid(pid, expect=by_pid[pid])
                     stamp = time.time()
                     for ecu, data in answers.items():
+                        self.g_raw[(ecu, pid)] = (bytes(data), stamp)
                         en = self.link.ecu_name(ecu)
                         for sub, name, value, unit in pidtable.decode_rows(pid, data):
                             self.latest[f"{en}/{sub}"] = {"ecu": en, "pid": sub, "name": name,
@@ -374,6 +384,112 @@ class Scanner:
         if self.watch:
             self.watch.stop()
         return self.watch_status()
+
+    # ---------- Gauges page ----------
+    def _connected_vin(self):
+        if self.link and getattr(self.link, "ecus", None) and self.garage.visit:
+            return self.garage.visit["vin"]
+        return None
+
+    def _bus_source(self):
+        """Where bus frames come from: the OBD connection's own traffic, or the CAN page listening."""
+        if self.active and not self.active.get("kline"):
+            return self.active["sniffer"], time.time() - self.active["zero"]
+        if self.can_mode == "listening" and self.sniffer:
+            return self.sniffer, time.time() - self.wall_zero
+        return None, 0.0
+
+    def gauges_get(self, vin=None):
+        """The list for the side panel. Connected: built fresh from what the vehicle
+        offers and saved for its VIN. Not connected: the saved list of the last VIN."""
+        cvin = self._connected_vin()
+        vin = cvin or vin or self.garage.gauges_last_vin()
+        saved = self.garage.gauges_load(vin) if vin else {"catalog": [], "used": [], "dbc": ""}
+        if cvin:
+            if not self.dbc and saved["dbc"] and os.path.isfile(os.path.join(DBC_DIR, saved["dbc"])):
+                self.dbc = dbcmod.load(os.path.join(DBC_DIR, saved["dbc"]))
+            cat = gaugemod.catalog(self.live_pids, self.link.ecu_name, self.dbc,
+                                   bus_ok=self.link.kind == "can")
+            saved = self.garage.gauges_save(cvin, catalog=cat,
+                                            dbc=self.dbc.name if self.dbc else saved["dbc"])
+        veh = vinmod.describe(vin) if vin and not vin.startswith("NO_VIN") else ""
+        return {"vin": vin or "", "vehicle": veh, "connected": bool(cvin),
+                "listening": self.can_mode == "listening", "demo": self.demo,
+                "catalog": saved["catalog"], "used": saved["used"], "dbc": saved["dbc"],
+                "dbc_files": self.dbc_files()["files"], "updated": saved.get("updated", "")}
+
+    def gauges_set(self, body):
+        """Cards on screen changed. body: {"cards": [keys], "used": [{key,min,max}], "dbc": name}."""
+        cvin = self._connected_vin()
+        if "dbc" in body and (body["dbc"] or "") != (self.dbc.name if self.dbc else ""):
+            self.dbc_load(body["dbc"] or "")
+        self.g_cards = [k for k in body.get("cards", []) if isinstance(k, str)][:40]
+        self.g_need = gaugemod.obd_pids(self.g_cards)
+        self.g_poll = time.time()
+        if cvin and not self.g_on:
+            self.g_on = True
+            threading.Thread(target=self._gauge_loop, daemon=True).start()
+        vin = cvin or body.get("vin")
+        if vin:
+            changes = {"used": body.get("used", [])[:24]}
+            if "dbc" in body:
+                changes["dbc"] = body["dbc"] or ""
+            self.garage.gauges_save(vin, **changes)
+        if "dbc" in body:
+            return self.gauges_get(vin)
+        return {"ok": True, "obd": len(self.g_need)}
+
+    def gauges_values(self):
+        """Called by the page about 4 times a second. Keeps the gauge loop alive."""
+        self.g_poll = time.time()
+        if self._connected_vin() and not self.g_on:
+            self.g_on = True
+            threading.Thread(target=self._gauge_loop, daemon=True).start()
+        sniffer, now_rel = self._bus_source()
+        now = time.time()
+        out = {}
+        for k in self.g_cards:
+            if k.startswith("obd:"):
+                r = gaugemod.obd_value(k, self.g_raw)
+                if r:
+                    out[k] = {"v": r[0], "text": r[1], "age": round(now - r[2], 2)}
+            elif k.startswith("bus:"):
+                r = gaugemod.bus_value(k, sniffer, self.dbc, now_rel)
+                if r:
+                    out[k] = {"v": r[0], "text": r[1], "age": round(r[2], 2)}
+        return {"values": out, "connected": bool(self._connected_vin()),
+                "listening": self.can_mode == "listening",
+                "sweep_ms": self.sweep_ms if self.live_on else self.g_sweep_ms,
+                "obd": len(self.g_need), "live_page": self.live_on}
+
+    def _gauge_loop(self):
+        """Ask only the PIDs on screen. With no OBD cards, just keep reading the
+        bus so bus cards stay current. Stops 5 s after the page stops asking."""
+        try:
+            while self.g_on and time.time() - self.g_poll < 5 and self._connected_vin():
+                if self.live_on:                    # OBD page's live data is already sweeping
+                    time.sleep(0.2)
+                    continue
+                t0 = time.time()
+                with self.lock:
+                    if not self.link:
+                        break
+                    if self.g_need:
+                        for pid in sorted(self.g_need):
+                            ecus = self.g_need.get(pid)
+                            if not ecus:
+                                continue
+                            answers = self.link.read_pid(pid, expect=ecus)
+                            stamp = time.time()
+                            for ecu, data in answers.items():
+                                self.g_raw[(ecu, pid)] = (bytes(data), stamp)
+                    elif self.link.kind == "can":
+                        while self.link._recv(0) is not None:   # passes every frame to the sniffer
+                            pass
+                self.g_sweep_ms = int((time.time() - t0) * 1000) if self.g_need else 0
+                time.sleep(0.02)
+        finally:
+            self.g_on = False
 
     # ---------- DBC ----------
     def dbc_files(self):
@@ -762,6 +878,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._page("can.html")
         if url.path in ("/vehicles", "/vehicles.html"):
             return self._page("vehicles.html")
+        if url.path in ("/gauges", "/gauges.html"):
+            return self._page("gauges.html")
         q = parse_qs(url.query)
         if url.path == "/report":
             try:
@@ -785,6 +903,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/visit/current": lambda: {"visit": s.garage.summary()},
             "/api/uds/job": s.job_status,
             "/api/uds/watch": s.watch_status,
+            "/api/gauges": lambda: s.gauges_get(q.get("vin", [""])[0] or None),
+            "/api/gauges/values": s.gauges_values,
             "/api/can/dbc": s.dbc_files,
             "/api/can/state": s.can_state,
             "/api/can/sniffer": s.can_sniffer,
@@ -828,6 +948,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/can/graph": lambda: s.can_graph(body.get("signals", [])),
             "/api/can/dbc/load": lambda: s.dbc_load(body.get("name", "")),
             "/api/can/dbc/save": lambda: s.dbc_save(body),
+            "/api/gauges/set": lambda: s.gauges_set(body),
             "/api/mode06": s.mode06,
             "/api/visit/notes": lambda: s.garage.set_notes(body.get("notes", "")),
             "/api/visit/end": s.garage.end_visit,

@@ -35,7 +35,7 @@ RASPBERRY PI 4 ("Vader box")
   own Wi-Fi, start on power-up, power from the OBD plug.
 
   The page opens at http://127.0.0.1:8090
-  Top bar: OBD page | CAN page.   Stop the program: Ctrl+C in the terminal.
+  Top bar: OBD | CAN | Gauges | Vehicles.   Stop the program: Ctrl+C in the terminal.
   Second PCAN plugged in?   python vader_scan.py --channel PCAN_USBBUS2
 
 CABLE
@@ -104,6 +104,20 @@ CAN PAGE  (Vader-scan only listens)
   The OBD page and the CAN page share the one PCAN: starting a recording closes the
   OBD connection, and pressing Connect on the OBD page stops a recording.
 
+GAUGES PAGE  (cards with the numbers you pick)
+  Side list, top:    Used last - what you put on screen before on this VIN, newest first.
+  Side list, bottom: Available on this vehicle - every PID the vehicle said it supports,
+                     per module, plus every signal of the DBC picked at the top (Bus).
+  Click an item to put its card on screen, click again or x to take it off.
+  Cards start empty each time; the list and "Used last" are saved per VIN in
+  vehicles\<VIN>\gauges.json, so the list is there before you even connect.
+  OBD cards:  only the PIDs on screen are asked - the line above the cards shows
+              how long one round takes. More OBD cards = slower updates.
+  Bus cards:  taken from the traffic the PCAN already receives - cost nothing.
+              Also work while the CAN page is recording (OBD cards then pause).
+  Bar range:  click the min or max number under a card to change it (saved per VIN).
+  "no update for N s" = the value stopped coming in.
+
 CAPTURING THE LAUNCH (to learn the Mercedes module addresses and DIDs)
   1. OBD Y-splitter: Launch on one side, PCAN cable on the other.
   2. CAN page -> Record. Ignition on.
@@ -116,18 +130,21 @@ FILES
   can_tools.py         recording, sniffer, graphs, ISO-TP/UDS decoding, replay, sensor import
   uds_tools.py         module reader (read-only UDS), DID scan, module search, watch
   mode06.py            Mode 06 monitor names and unit/scaling table
-  dbc.py               DBC read / decode / write
+  dbc.py               DBC read / decode / write (value names, e.g. gear P/R/D)
+  gauges.py            Gauges page: what's available per vehicle, card values
   kline.py             K-line / L-line (raw cable or Pi chip) and STN/ELM board (also J1850)
   sim_kline.py         pretend K-line car and STN board for the --demo-kline / --demo-elm modes
   pi\                  Raspberry Pi setup notes and start-on-power-up service files
   vehicles.py          vehicle history: visits, timelines, printable report
   web\vehicles.html    Vehicles page
   dbc\demo.dbc         signal definitions for the --demo traffic
+  dbc\sprinter.dbc     your 2024 Sprinter: brake switch, brake pressure, gear, reverse
   pids.py              live-data formulas (SAE J1979 PIDs)
   dtc_codes.py         code descriptions; add your own in dtc_codes_extra.csv
   demo_bus.py          pretend engine ECU for --demo (OBD page)
   web\index.html       OBD page
   web\can.html         CAN page
+  web\gauges.html      Gauges page
   logs\                OBD live-data CSV files
   recordings\          CAN recordings (drop PCAN-View .trc files here to replay them)
   dbc\                 DBC files
