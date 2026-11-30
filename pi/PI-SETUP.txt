@@ -39,7 +39,9 @@ VADER BOX - Raspberry Pi 4 setup
    At boot the Pi joins the home Wi-Fi (profile from Imager: netplan-wlan0-BHNTC8715D18AB).
    45 s after boot a start-up job checks wlan0: not connected (away from home) ->
    it starts the Pi's own hotspot "VaderScan" (WPA2, own password).
-   Laptop or phone joins VaderScan, then opens  http://10.42.0.1:8090   ssh pi@10.42.0.1
+   Laptop or phone joins VaderScan, then opens  http://10.42.10.1:8090   ssh pi@10.42.10.1
+   (own address 10.42.10.1 so it never shares the default 10.42.0.1 of other Pi hotspots,
+   which made ssh refuse with "host identification has changed")
    At home:  http://vader.local:8090  (or the Pi's home IP)   ssh pi@vader.local
    The LGV Ethernet adapter on the laptop is never used for the Vader box.
 
@@ -47,6 +49,7 @@ VADER BOX - Raspberry Pi 4 setup
      sudo nmcli connection add type wifi ifname wlan0 con-name vader-hotspot ssid VaderScan \
        802-11-wireless.mode ap 802-11-wireless.band bg ipv4.method shared \
        wifi-sec.key-mgmt wpa-psk wifi-sec.psk '<password>' connection.autoconnect no
+     sudo nmcli connection modify vader-hotspot ipv4.addresses 10.42.10.1/24
      Change the password:  sudo nmcli connection modify vader-hotspot wifi-sec.psk '<new>'
    Start-up job:  /usr/local/bin/vader-wifi-fallback  (sleep 45; if wlan0 not connected ->
      nmcli connection up vader-hotspot), run by vader-wifi-fallback.service (enabled).
