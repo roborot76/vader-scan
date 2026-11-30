@@ -32,7 +32,7 @@ BO_ 1173 MSG_495: 8 Vector__XXX
 BO_ 829 MSG_33D: 8 Vector__XXX
  SG_ Reverse_state_2 : 48|8@1+ (1,0) [0|3] "" Vector__XXX
 
-CM_ "2024 Mercedes Sprinter diesel, VIN W1Y4NBHY2RT183403. Signals found in recordings 2026-11-27 (rolling) and can_20261128_094005 (still, warm engine). Read-only listening on the OBD port, 500k.";
+CM_ "2024 Mercedes Sprinter diesel. Signals found in recordings 2026-11-27 (rolling) and can_20261128_094005 (still, warm engine). Read-only listening on the OBD port, 500k.";
 CM_ SG_ 32 Brake_switch "1 = pedal pressed. Same switch times as 351 Brake_switch_2.";
 CM_ SG_ 32 Reverse_flag "1 while lever in R.";
 CM_ SG_ 849 Brake_switch_2 "1 = pedal pressed.";
