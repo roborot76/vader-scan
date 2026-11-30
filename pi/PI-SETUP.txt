@@ -35,27 +35,29 @@ VADER BOX - Raspberry Pi 4 setup
         python3 vader_scan.py --interface kline --port /dev/serial0 --lline gpio:17 --host 0.0.0.0 --web-port 8091
    Wake-up choice for raw K-line: --init auto (fast, then 5-baud) | fast | slow
 
-5. WI-FI: HOME WI-FI AT HOME, OWN HOTSPOT EVERYWHERE ELSE  (set up 30 Nov 2026)
-   At boot the Pi joins the home Wi-Fi (profile from Imager: netplan-wlan0-BHNTC8715D18AB).
-   45 s after boot a start-up job checks wlan0: not connected (away from home) ->
-   it starts the Pi's own hotspot "VaderScan" (WPA2, own password).
-   Laptop or phone joins VaderScan, then opens  http://10.42.10.1:8090   ssh pi@10.42.10.1
-   (own address 10.42.10.1 so it never shares the default 10.42.0.1 of other Pi hotspots,
-   which made ssh refuse with "host identification has changed")
-   At home:  http://vader.local:8090  (or the Pi's home IP)   ssh pi@vader.local
-   The LGV Ethernet adapter on the laptop is never used for the Vader box.
+5. WI-FI: THE PI ALWAYS RUNS ITS OWN HOTSPOT  (set up and tested 30 Nov 2026)
+   At every power-on the Pi starts its hotspot "VaderScan" (WPA2, own password),
+   wherever it is. It never joins any other Wi-Fi by itself.
+   Laptop: Wi-Fi on VaderScan (internet from the phone by USB cable, if needed).
+   Open  http://10.42.10.1:8090      terminal:  ssh pi@10.42.10.1
+   Vader-scan itself needs no internet.
 
-   Hotspot profile (autoconnect off - only the start-up job brings it up):
+   Settings on the Pi:
+     vader-hotspot                  autoconnect yes, priority 10, address 10.42.10.1/24
+                                    (own address, not the default 10.42.0.1 other Pi hotspots use)
+     netplan-wlan0-BHNTC8715D18AB   home Wi-Fi from Imager - autoconnect no, kept for updates only
+     vader-wifi-fallback.service    disabled (not used)
+   Made with:
      sudo nmcli connection add type wifi ifname wlan0 con-name vader-hotspot ssid VaderScan \
        802-11-wireless.mode ap 802-11-wireless.band bg ipv4.method shared \
-       wifi-sec.key-mgmt wpa-psk wifi-sec.psk '<password>' connection.autoconnect no
-     sudo nmcli connection modify vader-hotspot ipv4.addresses 10.42.10.1/24
-     Change the password:  sudo nmcli connection modify vader-hotspot wifi-sec.psk '<new>'
-   Start-up job:  /usr/local/bin/vader-wifi-fallback  (sleep 45; if wlan0 not connected ->
-     nmcli connection up vader-hotspot), run by vader-wifi-fallback.service (enabled).
-   By hand:  sudo nmcli connection up vader-hotspot                    (hotspot now)
-             sudo nmcli connection up netplan-wlan0-BHNTC8715D18AB     (back to home Wi-Fi)
-   Updates (git pull, apt) need the home Wi-Fi.
+       wifi-sec.key-mgmt wpa-psk wifi-sec.psk '<password>'
+     sudo nmcli connection modify vader-hotspot ipv4.addresses 10.42.10.1/24 \
+       connection.autoconnect yes connection.autoconnect-priority 10
+     sudo nmcli connection modify netplan-wlan0-BHNTC8715D18AB connection.autoconnect no
+   Change the hotspot password:  sudo nmcli connection modify vader-hotspot wifi-sec.psk '<new>'
+
+   Updates (git pull, apt) need internet: put the Pi on the home Wi-Fi by command,
+   update, then back to the hotspot. To be worked out when an update is due.
 
 5b. LAPTOP ON A CABLE - NOT USED
    Decided 30 Nov 2026: Wi-Fi only, so the laptop's LGV Ethernet setup is never touched.
