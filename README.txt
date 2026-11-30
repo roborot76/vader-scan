@@ -118,6 +118,18 @@ GAUGES PAGE  (cards with the numbers you pick)
   Bar range:  click the min or max number under a card to change it (saved per VIN).
   "no update for N s" = the value stopped coming in.
 
+PHONE PAGE  (http://10.42.10.1:8090/phone on the Vader box hotspot)
+  One column for the phone at the car:
+  - Vehicle, VIN, Connect - and the voltage in the top corner, always on
+    (PID 42 control module voltage; amber below 12 V; "no V" if the van doesn't report it)
+  - Codes: stored / pending / permanent with descriptions, MIL. Read, and Clear
+    (Clear asks for a second tap within 4 s)
+  - Gauges: same cards and same saved list per VIN as the Gauges page. "+ Add gauge"
+    opens Used last on top, Available below. x takes a card off.
+  - Recording: while connected Vader-scan records everything by itself (obd_*.csv);
+    Mark adds a mark with your text. Listen-only recording stays on the CAN page.
+  Phone and laptop Gauges page share one card list on the Pi - use one at a time.
+
 CAPTURING THE LAUNCH (to learn the Mercedes module addresses and DIDs)
   1. OBD Y-splitter: Launch on one side, PCAN cable on the other.
   2. CAN page -> Record. Ignition on.
@@ -145,6 +157,7 @@ FILES
   web\index.html       OBD page
   web\can.html         CAN page
   web\gauges.html      Gauges page
+  web\phone.html       Phone page
   logs\                OBD live-data CSV files
   recordings\          CAN recordings (drop PCAN-View .trc files here to replay them)
   dbc\                 DBC files

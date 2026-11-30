@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#111317">
+<title>Vader-scan</title>
+<style>
+  :root { --bg:#111317; --card:#1b1e24; --line:#2c313a; --text:#e6e8eb; --dim:#8a919c;
+          --red:#e5484d; --amber:#f5a524; --green:#30a46c; --blue:#3e8ed0; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:520px; margin:0 auto; padding:10px 12px 40px; display:flex; flex-direction:column; gap:10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .dim { color:var(--dim); font-size:12px; }
+  .big { font-size:22px; font-weight:600; }
+  button { background:#262a32; color:var(--text); border:1px solid var(--line); border-radius:10px;
+           font:inherit; padding:0 14px; min-height:42px; cursor:pointer; }
+  button:active { transform:scale(.98); }
+  button.primary { background:var(--blue); border-color:var(--blue); }
+  button.danger { background:#3a1d20; border-color:var(--red); color:#ffb4b6; }
+  input { background:#262a32; color:var(--text); border:1px solid var(--line); border-radius:10px;
+          font:inherit; padding:0 10px; min-height:42px; width:100%; }
+  #volt { font-size:13px; padding:3px 8px; border-radius:8px; background:#262a32; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  #volt.low { background:#3a2a10; color:var(--amber); }
+  #grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .g { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 10px; position:relative; min-width:0; }
+  .g .nm { font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:22px; }
+  .g .v { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; margin:2px 0 4px; }
+  .g .v small { font-size:12px; color:var(--dim); font-weight:400; margin-left:3px; }
+  .g.stale .v { color:var(--dim); }
+  .g .x { position:absolute; top:4px; right:4px; min-height:0; padding:2px 6px; border:none; background:none; color:var(--dim); font-size:16px; }
+  .bar { height:6px; background:#262a32; border-radius:3px; overflow:hidden; } .bar div { height:100%; background:var(--blue); }
+  .codes div { font-size:13px; padding:2px 0; }
+  .tag { font-size:11px; padding:0 6px; border-radius:4px; background:#262a32; color:var(--dim); }
+  .tag.bus { background:#1d3350; color:#9cc7f0; }
+  #picker { position:fixed; inset:0; background:var(--bg); display:none; flex-direction:column; z-index:5; }
+  #picker header { padding:10px 12px; display:flex; gap:8px; border-bottom:1px solid var(--line); }
+  #plist { overflow:auto; padding:4px 12px 30px; flex:1; }
+  .sec { font-size:12px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin:12px 2px 4px; }
+  .grp { font-size:12px; color:var(--dim); margin:8px 2px 2px; }
+  .it { display:flex; justify-content:space-between; gap:8px; padding:10px 8px; border-bottom:1px solid var(--line); }
+  .it.on { background:#22324a; }
+  #err { color:#ffb4b6; font-size:13px; min-height:0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="row">
+    <div style="min-width:0">
+      <div id="veh" style="font-weight:600;font-size:16px">Vader-scan</div>
+      <div id="sub" class="dim">not connected</div>
+    </div>
+    <span id="volt" title="Control module voltage (PID 42)">— V</span>
+  </div>
+  <button id="connect" class="primary">Connect</button>
+  <div id="err"></div>
+
+  <div class="card codes">
+    <div class="row"><span class="dim">Codes</span><span id="mil" class="dim">MIL –</span></div>
+    <div id="ccount" class="big">–</div>
+    <div id="clist"></div>
+    <div class="row" style="margin-top:8px"><button id="read" style="flex:1">Read</button><button id="clear" style="flex:1">Clear</button></div>
+  </div>
+
+  <div class="dim" style="margin:2px 2px -4px">Gauges</div>
+  <div id="grid"></div>
+  <button id="add">+ Add gauge</button>
+
+  <div class="card">
+    <div class="row"><span class="dim">Recording</span><span id="recinfo" class="dim">–</span></div>
+    <div class="dim" id="recname" style="margin:2px 0 8px;word-break:break-all"></div>
+    <div class="row"><input id="marktext" placeholder="Mark text (optional)"><button id="mark" class="primary" style="min-width:96px">Mark</button></div>
+  </div>
+</main>
+
+<div id="picker">
+  <header><input id="q" placeholder="Search"><button id="done">Done</button></header>
+  <div id="plist"></div>
+</div>
+
+<script>
+let S = { vin:"", catalog:[], used:[], cards:[], connected:false, volt:null };
+const $ = id => document.getElementById(id);
+const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const byKey = k => S.catalog.find(i => i.key === k);
+async function getJ(p) { const r = await fetch(p); const j = await r.json(); if (j.error) throw new Error(j.error); return j; }
+async function postJ(p, b) {
+  const r = await fetch(p, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b || {}) });
+  const j = await r.json(); if (j.error) throw new Error(j.error); return j;
+}
+const err = m => { $("err").textContent = m || ""; };
+
+// ---------- vehicle + gauge list ----------
+async function load() {
+  try {
+    const st = await getJ("/api/phone/state");
+    S.connected = st.connected;
+    $("connect").style.display = st.connected ? "none" : "";
+    $("veh").textContent = st.connected ? (st.vehicle || "Vehicle") : "Vader-scan";
+    $("sub").textContent = st.connected ? `${st.vin}${st.demo ? " · DEMO" : ""}` : "not connected";
+    const g = await getJ("/api/gauges");
+    Object.assign(S, { vin:g.vin, catalog:g.catalog, used:g.used });
+    const v = S.catalog.find(i => i.pid === "42");
+    S.volt = v ? v.key : null;
+    if (!S.connected) $("volt").textContent = "— V";
+    else if (!S.volt) $("volt").textContent = "no V";
+    push(); draw();
+    showRec(st.rec);
+  } catch (e) { err(e.message); }
+}
+
+function push() {   // what the Pi has to ask for: cards on screen + the voltage
+  const cards = S.cards.slice();
+  if (S.volt && !cards.includes(S.volt)) cards.push(S.volt);
+  return postJ("/api/gauges/set", { cards, used:S.used, vin:S.vin }).catch(e => err(e.message));
+}
+
+function draw() {
+  $("grid").innerHTML = S.cards.map(k => {
+    const i = byKey(k) || { name:k, unit:"" };
+    return `<div class="g" id="g-${CSS.escape(k)}"><div class="nm">${esc(i.name)}</div>
+      <button class="x" data-k="${esc(k)}" aria-label="Remove">×</button>
+      <div class="v">—<small>${esc(i.unit === "raw" ? "" : i.unit)}</small></div><div class="bar"><div style="width:0"></div></div></div>`;
+  }).join("") || `<div class="dim" style="grid-column:1/-1">No gauges yet - tap + Add gauge.</div>`;
+  $("grid").querySelectorAll(".x").forEach(b => b.onclick = () => toggle(b.dataset.k));
+}
+
+function toggle(k) {
+  if (S.cards.includes(k)) S.cards = S.cards.filter(x => x !== k);
+  else { S.cards.push(k); const o = S.used.find(x => x.key === k); S.used = [o || { key:k }, ...S.used.filter(x => x.key !== k)].slice(0, 24); }
+  push(); draw(); if ($("picker").style.display === "flex") list();
+}
+
+// ---------- picker: used last on top, available below ----------
+function list() {
+  const q = $("q").value.toLowerCase();
+  const hit = i => !q || (i.name + " " + i.group).toLowerCase().includes(q);
+  const row = i => `<div class="it ${S.cards.includes(i.key) ? "on" : ""}" data-k="${esc(i.key)}"><span>${esc(i.name)}</span>
+     <span class="dim">${esc(i.unit === "raw" ? "" : i.unit)} <span class="tag ${i.kind}">${i.kind.toUpperCase()}</span></span></div>`;
+  const used = S.used.map(u => byKey(u.key)).filter(i => i && hit(i));
+  let h = `<div class="sec">Used last</div>` + (used.map(row).join("") || `<div class="dim">Nothing yet for this vehicle</div>`);
+  h += `<div class="sec">Available on this vehicle</div>`;
+  let last = "";
+  S.catalog.filter(hit).forEach(i => { if (i.group !== last) { h += `<div class="grp">${esc(i.group)}</div>`; last = i.group; } h += row(i); });
+  if (!S.catalog.length) h += `<div class="dim">Connect once and the list fills in for this VIN.</div>`;
+  $("plist").innerHTML = h;
+  $("plist").querySelectorAll(".it").forEach(e => e.onclick = () => toggle(e.dataset.k));
+}
+$("add").onclick = () => { $("picker").style.display = "flex"; $("q").value = ""; list(); };
+$("done").onclick = () => { $("picker").style.display = "none"; };
+$("q").oninput = list;
+
+// ---------- values ----------
+function fmt(v) { if (Number.isInteger(v)) return String(v); const a = Math.abs(v);
+  return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2); }
+function range(k) { const u = S.used.find(x => x.key === k), c = byKey(k) || {};
+  return { min: u && u.min != null ? u.min : c.min, max: u && u.max != null ? u.max : c.max }; }
+
+async function tick() {
+  if (!S.connected && !S.cards.length) return;
+  let j; try { j = await getJ("/api/gauges/values"); } catch (e) { return; }
+  if (j.connected !== S.connected) { load(); return; }
+  if (S.volt) {
+    const x = j.values[S.volt];
+    const vEl = $("volt");
+    if (x && typeof x.v === "number") { vEl.textContent = x.v.toFixed(1) + " V"; vEl.classList.toggle("low", x.v < 12); }
+    else vEl.textContent = "— V";
+  }
+  S.cards.forEach(k => {
+    const el = document.getElementById("g-" + CSS.escape(k)); if (!el) return;
+    const x = j.values[k], i = byKey(k) || {}, r = range(k), unit = i.unit === "raw" ? "" : (i.unit || "");
+    const v = el.querySelector(".v"), bar = el.querySelector(".bar div");
+    if (!x) { v.innerHTML = `—<small>${esc(unit)}</small>`; bar.style.width = "0"; el.classList.add("stale"); return; }
+    const num = typeof x.v === "number";
+    v.innerHTML = (x.text != null ? esc(x.text) : num ? fmt(x.v) : "—") + (x.text == null || num ? `<small>${esc(unit)}</small>` : "");
+    bar.style.width = (num && r.max > r.min ? Math.max(0, Math.min(100, (x.v - r.min) / (r.max - r.min) * 100)) : 0) + "%";
+    bar.parentElement.style.visibility = num ? "" : "hidden";
+    el.classList.toggle("stale", x.age > 2);
+  });
+}
+
+// ---------- codes ----------
+async function readCodes() {
+  err(""); $("ccount").textContent = "Reading…";
+  try {
+    const j = await postJ("/api/codes");
+    const n = { stored:[], pending:[], permanent:[] };
+    Object.values(j.ecus || {}).forEach(e => ["stored","pending","permanent"].forEach(k => (e[k] || []).forEach(c => n[k].push(c))));
+    $("ccount").textContent = `${n.stored.length} stored · ${n.pending.length} pending · ${n.permanent.length} permanent`;
+    const mil = Object.values(j.mil || {}).some(Boolean);
+    $("mil").textContent = mil ? "MIL ON" : "MIL off"; $("mil").style.color = mil ? "var(--amber)" : "";
+    $("clist").innerHTML = ["stored","pending","permanent"].flatMap(k => n[k].map(c =>
+      `<div><b>${esc(c.code)}</b> <span class="dim">${k}</span> ${esc(c.text || "")}</div>`)).join("");
+  } catch (e) { $("ccount").textContent = "–"; err(e.message); }
+}
+$("read").onclick = readCodes;
+let armed = null;
+$("clear").onclick = async () => {
+  const b = $("clear");
+  if (!armed) {                                  // first tap arms, second tap within 4 s clears
+    b.textContent = "Tap again to clear"; b.classList.add("danger");
+    armed = setTimeout(() => { armed = null; b.textContent = "Clear"; b.classList.remove("danger"); }, 4000);
+    return;
+  }
+  clearTimeout(armed); armed = null; b.textContent = "Clearing…";
+  try { await postJ("/api/clear"); await readCodes(); } catch (e) { err(e.message); }
+  b.textContent = "Clear"; b.classList.remove("danger");
+};
+
+// ---------- recording + marks ----------
+function showRec(r) {
+  if (!r) { $("recinfo").textContent = "starts when connected"; $("recname").textContent = ""; return; }
+  const m = Math.floor(r.seconds / 60), s = String(r.seconds % 60).padStart(2, "0");
+  $("recinfo").textContent = `${m}:${s} · ${r.marks} mark${r.marks === 1 ? "" : "s"}`;
+  $("recname").textContent = r.name;
+}
+$("mark").onclick = async () => {
+  try {
+    const j = await postJ("/api/can/mark", { text:$("marktext").value });
+    $("marktext").value = ""; err(""); $("mark").textContent = "✓ " + j.text;
+    setTimeout(() => $("mark").textContent = "Mark", 1200);
+  } catch (e) { err(e.message); }
+};
+$("connect").onclick = async () => {
+  err(""); $("connect").textContent = "Connecting…";
+  try { await postJ("/api/connect"); await load(); } catch (e) { err(e.message); }
+  $("connect").textContent = "Connect";
+};
+
+load();
+setInterval(tick, 300);
+setInterval(async () => { try { showRec((await getJ("/api/phone/state")).rec); } catch (e) {} }, 1000);
+</script>
+</body>
+</html>

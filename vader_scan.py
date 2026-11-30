@@ -491,6 +491,23 @@ class Scanner:
         finally:
             self.g_on = False
 
+    # ---------- Phone page ----------
+    def phone_state(self):
+        """Small status for the phone page: vehicle, connection, and the recording
+        that runs automatically while connected."""
+        cvin = self._connected_vin()
+        out = {"connected": bool(cvin), "vin": cvin or "", "demo": self.demo,
+               "vehicle": vinmod.describe(cvin) if cvin and not cvin.startswith("NO_VIN") else "",
+               "listening": self.can_mode == "listening", "rec": None}
+        v = self.garage.summary()
+        if v:
+            out["name"] = v.get("name", "")
+        a = self.active
+        if a:
+            marks = a.get("marks", 0) if a.get("kline") else len(a["session"].marks)
+            out["rec"] = {"name": a["rec"].name, "seconds": int(time.time() - a["zero"]), "marks": marks}
+        return out
+
     # ---------- DBC ----------
     def dbc_files(self):
         os.makedirs(DBC_DIR, exist_ok=True)
@@ -693,7 +710,8 @@ class Scanner:
     def mark(self, text):
         if self.active and self.active.get("kline"):
             t = time.time() - self.active["zero"]
-            text = (text or "").strip() or "mark"
+            self.active["marks"] = self.active.get("marks", 0) + 1
+            text = (text or "").strip() or f"mark {self.active['marks']}"
             self.active["rec"].mark(t, text)
             return {"t": round(t, 3), "text": text}
         if self.can_mode not in ("listening", "active"):
@@ -880,6 +898,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._page("vehicles.html")
         if url.path in ("/gauges", "/gauges.html"):
             return self._page("gauges.html")
+        if url.path in ("/phone", "/phone.html"):
+            return self._page("phone.html")
         q = parse_qs(url.query)
         if url.path == "/report":
             try:
@@ -905,6 +925,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/uds/watch": s.watch_status,
             "/api/gauges": lambda: s.gauges_get(q.get("vin", [""])[0] or None),
             "/api/gauges/values": s.gauges_values,
+            "/api/phone/state": s.phone_state,
             "/api/can/dbc": s.dbc_files,
             "/api/can/state": s.can_state,
             "/api/can/sniffer": s.can_sniffer,
