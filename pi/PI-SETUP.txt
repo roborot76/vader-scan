@@ -14,8 +14,10 @@ VADER BOX - Raspberry Pi 4 setup
 
 3. PCAN-USB ON THE PI  (CAN vehicles)
    Linux has the PEAK driver built in: plug the PCAN in, then  ip link show can0
-   Vader-scan sets the bit rate and listen-only itself with "sudo ip link ..." -
-   the first user on Raspberry Pi OS can sudo without a password, so this just works.
+   Vader-scan sets the bit rate and listen-only itself with "sudo ip link ...".
+   On this card (Trixie image from Imager) sudo asks for the password, so the start-up
+   service can't run "sudo ip link" on its own. To be settled when the PCAN is on the Pi:
+   allow only the ip command without a password, or set can0 up at boot instead.
    Test:  python3 vader_scan.py --interface socketcan --host 0.0.0.0
 
 4. K-LINE / L-LINE / J1850
@@ -33,24 +35,34 @@ VADER BOX - Raspberry Pi 4 setup
         python3 vader_scan.py --interface kline --port /dev/serial0 --lline gpio:17 --host 0.0.0.0 --web-port 8091
    Wake-up choice for raw K-line: --init auto (fast, then 5-baud) | fast | slow
 
-5. PHONE AS THE SCREEN
-   Pi's own Wi-Fi hotspot (works with no other network around):
-     sudo nmcli device wifi hotspot ssid VaderScan password <choose-one>
-     sudo nmcli connection modify Hotspot connection.autoconnect yes
-   Phone joins "VaderScan", then opens  http://10.42.0.1:8090  (CAN)  or  :8091  (K-line)
+5. WI-FI: HOME WI-FI AT HOME, OWN HOTSPOT EVERYWHERE ELSE  (set up 30 Nov 2026)
+   At boot the Pi joins the home Wi-Fi (profile from Imager: netplan-wlan0-BHNTC8715D18AB).
+   45 s after boot a start-up job checks wlan0: not connected (away from home) ->
+   it starts the Pi's own hotspot "VaderScan" (WPA2, own password).
+   Laptop or phone joins VaderScan, then opens  http://10.42.0.1:8090   ssh pi@10.42.0.1
+   At home:  http://vader.local:8090  (or the Pi's home IP)   ssh pi@vader.local
+   The LGV Ethernet adapter on the laptop is never used for the Vader box.
 
-5b. LAPTOP ON A CABLE (most stable link)
-   Pi, once:
-     sudo nmcli connection add type ethernet ifname eth0 con-name vader-direct ipv4.method manual ipv4.addresses 192.168.50.1/24
-     sudo nmcli connection up vader-direct
-   Laptop Ethernet adapter: IPv4 192.168.50.2, mask 255.255.255.0, no gateway
-   (192.168.50.x stays clear of the LGV network's 192.168.11.x)
-   Open  http://192.168.50.1:8090  (CAN)  or  :8091  (K-line);  terminal:  ssh pi@192.168.50.1
-   The Pi's Ethernet port is then the laptop link; the Pi uses Wi-Fi for internet / the phone.
+   Hotspot profile (autoconnect off - only the start-up job brings it up):
+     sudo nmcli connection add type wifi ifname wlan0 con-name vader-hotspot ssid VaderScan \
+       802-11-wireless.mode ap 802-11-wireless.band bg ipv4.method shared \
+       wifi-sec.key-mgmt wpa-psk wifi-sec.psk '<password>' connection.autoconnect no
+     Change the password:  sudo nmcli connection modify vader-hotspot wifi-sec.psk '<new>'
+   Start-up job:  /usr/local/bin/vader-wifi-fallback  (sleep 45; if wlan0 not connected ->
+     nmcli connection up vader-hotspot), run by vader-wifi-fallback.service (enabled).
+   By hand:  sudo nmcli connection up vader-hotspot                    (hotspot now)
+             sudo nmcli connection up netplan-wlan0-BHNTC8715D18AB     (back to home Wi-Fi)
+   Updates (git pull, apt) need the home Wi-Fi.
+
+5b. LAPTOP ON A CABLE - NOT USED
+   Decided 30 Nov 2026: Wi-Fi only, so the laptop's LGV Ethernet setup is never touched.
+   The Pi still has the cable profile "vader-direct" (eth0 192.168.50.1/24); it does nothing
+   without a cable. Remove if wanted:  sudo nmcli connection delete vader-direct
 
 6. START ON POWER-UP
    sudo cp pi/vader-scan-can.service pi/vader-scan-kline.service /etc/systemd/system/
-   sudo systemctl enable --now vader-scan-can vader-scan-kline
+   sudo systemctl enable --now vader-scan-can
+   (vader-scan-kline only when a K-line adapter is fitted - without one it restarts over and over)
    Logs:  journalctl -u vader-scan-can -f
 
 7. POWER IN THE VEHICLE
